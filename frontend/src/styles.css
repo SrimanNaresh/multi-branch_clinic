@@ -711,12 +711,19 @@ html[lang='ta'] .nav-title { text-transform: none; letter-spacing: 0; font-size:
 .modal-wide { width: min(900px, 100%); }
 /* Lab Reports / Patient Files → View: the PDF or photo shown on this screen, above any pop-up behind it */
 .file-viewer-backdrop { z-index: 60; }
-.modal.file-viewer { width: min(1100px, 100%); height: calc(100vh - 32px); }
+.modal.file-viewer { width: min(1100px, 100%); height: calc(100vh - 32px); height: calc(100dvh - 32px); }
 .file-viewer .modal-head h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .file-viewer .modal-head .row-actions { flex-shrink: 0; }
 .file-viewer-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #525659; border-radius: 0 0 14px 14px; overflow: auto; }
 .file-viewer-body iframe { width: 100%; height: 100%; border: 0; background: #fff; border-radius: 0 0 14px 14px; }
 .file-viewer-body img { max-width: 100%; max-height: 100%; object-fit: contain; }
+/* phones: PDF pages drawn with pdf.js, scroll down / sideways when zoomed */
+.pdf-pages-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #525659; border-radius: 0 0 14px 14px; overflow: hidden; }
+.pdf-pages { flex: 1; min-height: 0; overflow: auto; padding: 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; -webkit-overflow-scrolling: touch; }
+.pdf-pages canvas { display: block; flex-shrink: 0; margin: 0 auto; background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, .4); }
+.pdf-pages-bar { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 6px; background: #3b3f42; color: #fff; font-size: 13px; }
+.pdf-pages-bar .icon-btn { color: #fff; }
+.pdf-pages-bar .icon-btn:hover { background: rgba(255, 255, 255, .15); color: #fff; }
 .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--line); }
 .modal-head h2 { font-size: 16px; }
 .modal-body { padding: 16px; overflow-y: auto; }

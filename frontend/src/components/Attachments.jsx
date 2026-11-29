@@ -179,7 +179,7 @@ export default function Attachments({ entry, patient, canEdit = true, showHead =
     setBusyId(a.id);
     try {
       const blob = await apiBlob(`${fileBase}/${a.id}/file`);
-      setViewing({ url: URL.createObjectURL(blob), name: a.file_name, isPdf: a.file_type === 'pdf' });
+      setViewing({ url: URL.createObjectURL(blob), blob, name: a.file_name, isPdf: a.file_type === 'pdf' });
     } catch (ex) {
       toast(ex.message, 'error');
     } finally {
@@ -341,11 +341,89 @@ function FileViewer({ file, onClose }) {
             <button type="button" className="icon-btn" onClick={onClose} aria-label={t('common.close')}>×</button>
           </span>
         </div>
-        <div className="file-viewer-body">
-          {file.isPdf
-            ? <iframe src={file.url} title={file.name} />
-            : <img src={file.url} alt={file.name} />}
-        </div>
+        {file.isPdf && !useNativePdf()
+          ? <PdfPages blob={file.blob} />
+          : (
+            <div className="file-viewer-body">
+              {file.isPdf
+                ? <iframe src={file.url} title={file.name} />
+                : <img src={file.url} alt={file.name} />}
+            </div>
+          )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Desktop browsers show a PDF inside the page with their own viewer. Phones / tablets do not
+ * (Android shows nothing, iPhone only the first page), so there the pages are drawn with pdf.js.
+ */
+function useNativePdf() {
+  const coarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
+  return navigator.pdfViewerEnabled === true && !coarse;
+}
+
+const PDF_ZOOMS = [1, 1.5, 2, 3];
+
+/** Every page of the PDF drawn one under the other (scroll), with zoom – works on any phone. */
+function PdfPages({ blob }) {
+  const { t } = useT();
+  const box = useRef(null);
+  const [state, setState] = useState({ done: 0, total: 0, error: null });
+  const [zoom, setZoom] = useState(0);   // index into PDF_ZOOMS
+
+  useEffect(() => {
+    let cancelled = false;
+    let doc = null;
+    const holder = box.current;
+    holder.replaceChildren();
+    (async () => {
+      try {
+        const pdfjs = await import('pdfjs-dist');
+        pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
+        doc = await pdfjs.getDocument({ data: await blob.arrayBuffer() }).promise;
+        if (cancelled) return;
+        setState({ done: 0, total: doc.numPages, error: null });
+        const scale = PDF_ZOOMS[zoom];
+        const cssWidth = Math.max(280, holder.clientWidth - 16) * scale;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        for (let n = 1; n <= doc.numPages; n++) {
+          const page = await doc.getPage(n);
+          if (cancelled) return;
+          const vp1 = page.getViewport({ scale: 1 });
+          const vp = page.getViewport({ scale: (cssWidth / vp1.width) * dpr });
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.floor(vp.width);
+          canvas.height = Math.floor(vp.height);
+          canvas.style.width = `${cssWidth}px`;
+          canvas.setAttribute('aria-label', t('attach.pageN', { n }));
+          holder.appendChild(canvas);
+          await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+          if (cancelled) return;
+          setState((s) => ({ ...s, done: n }));
+        }
+      } catch (ex) {
+        console.error('PDF viewer:', ex);
+        if (!cancelled) setState((s) => ({ ...s, error: ex.message || String(ex) }));
+      }
+    })();
+    return () => { cancelled = true; doc?.destroy(); };
+  }, [blob, zoom]);
+
+  return (
+    <div className="pdf-pages-wrap">
+      <div className="pdf-pages" ref={box} />
+      <div className="pdf-pages-bar">
+        <button type="button" className="icon-btn" disabled={zoom === 0} onClick={() => setZoom((z) => z - 1)} aria-label={t('attach.zoomOut')}>
+          <Icon name="zoomOut" size={18} />
+        </button>
+        <span>{state.error ? t('attach.pdfError') : state.done < state.total || !state.total
+          ? t('attach.pdfLoading', { done: state.done, total: state.total || '…' })
+          : t('attach.pdfPages', { n: state.total })}</span>
+        <button type="button" className="icon-btn" disabled={zoom === PDF_ZOOMS.length - 1} onClick={() => setZoom((z) => z + 1)} aria-label={t('attach.zoomIn')}>
+          <Icon name="zoomIn" size={18} />
+        </button>
       </div>
     </div>
   );
