@@ -107,6 +107,9 @@ input.invalid { border-color: var(--danger); }
 .row-actions:has(.img-btn) { gap: 10px; }
 .img-btn img { display: block; object-fit: contain; transition: transform .12s; }
 .img-btn:hover img { transform: scale(1.08); }
+/* Patient List → Files: folder icon with the number of files */
+.files-btn { position: relative; width: 36px; height: 36px; color: var(--brand, var(--text)); }
+.files-count { position: absolute; right: -4px; top: -4px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--success); color: #fff; font-size: 11px; font-weight: 600; line-height: 17px; text-align: center; }
 .vitals-badge { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--surface); border: 1px solid var(--line-strong); color: var(--muted); }
 .vitals-badge.done { background: var(--success); border-color: var(--success); color: #fff; }
 .vitals-add.recorded { border-color: var(--success); }
@@ -706,6 +709,14 @@ html[lang='ta'] .nav-title { text-transform: none; letter-spacing: 0; font-size:
 .modal-backdrop { position: fixed; inset: 0; background: rgba(13, 25, 21, .45); display: grid; place-items: center; padding: 16px; z-index: 50; }
 .modal { background: var(--surface); border-radius: 14px; width: min(640px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column; box-shadow: var(--shadow-lg); }
 .modal-wide { width: min(900px, 100%); }
+/* Lab Reports / Patient Files → View: the PDF or photo shown on this screen, above any pop-up behind it */
+.file-viewer-backdrop { z-index: 60; }
+.modal.file-viewer { width: min(1100px, 100%); height: calc(100vh - 32px); }
+.file-viewer .modal-head h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.file-viewer .modal-head .row-actions { flex-shrink: 0; }
+.file-viewer-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #525659; border-radius: 0 0 14px 14px; overflow: auto; }
+.file-viewer-body iframe { width: 100%; height: 100%; border: 0; background: #fff; border-radius: 0 0 14px 14px; }
+.file-viewer-body img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--line); }
 .modal-head h2 { font-size: 16px; }
 .modal-body { padding: 16px; overflow-y: auto; }

@@ -340,6 +340,11 @@ export default {
   'attach.err.size': 'The file is larger than 5 MB.',
   'attach.err.mismatch': 'This file does not match the chosen type. Photo takes JPG, PNG or WEBP; PDF takes PDF files.',
   'attach.err.category': 'Category can be at most 60 characters.',
+  'attach.patientTitle': 'Patient Files',
+  'attach.patientSubtitle': 'Old reports, scans and records of {name}, plus every file uploaded at their visits',
+  'attach.patientFile': 'Patient file',
+  'attach.visitOn': 'Visit {date}',
+  'attach.download': 'Download',
 
   // doctor time slots
   'slots.title': 'Time slots',
@@ -374,6 +379,7 @@ export default {
   'patients.searchHint': 'Search by name, mobile or patient ID…',
   'patients.count': '{n} patients',
   'patients.card': 'Patient card',
+  'patients.files': 'Files',
   'patients.registeredOn': 'Registered',
   'patients.visits': 'Visits',
   'patients.lastVisit': 'Last visit',

@@ -5,6 +5,7 @@ import { formatPatientCode } from '../../utils/codes.js';
 import { badRequest, conflict, forbidden, notFound, oneOf, paging, pick, requireFields, setClause, toId, like } from '../../utils/http.js';
 import { isISODate } from '../../utils/dates.js';
 import { lockStock, r4 } from '../../utils/stock.js';
+import { ATTACH_SELECT, deleteAttachment, saveAttachment, sendAttachment } from '../../utils/attachments.js';
 import { checkPatientRows, MAX_PATIENT_IMPORT, PATIENT_IMPORT_ERRORS } from '../../../../shared/patientImport.js';
 
 const router = Router();
@@ -60,7 +61,8 @@ router.get('/', requirePermission('patient.view'), async (req, res) => {
   const w = where.join(' AND ');
   const [{ total }] = await query(`SELECT COUNT(*) AS total FROM patients p WHERE ${w}`, params);
   const rows = await query(
-    `SELECT p.id, p.patient_code, p.name, p.gender, p.age_years, p.dob, p.mobile, p.address, p.city, p.status, p.created_at
+    `SELECT p.id, p.patient_code, p.name, p.gender, p.age_years, p.dob, p.mobile, p.address, p.city, p.status, p.created_at,
+            (SELECT COUNT(*) FROM patient_attachments a WHERE a.patient_id = p.id AND a.clinic_id = p.clinic_id) AS file_count
        FROM patients p WHERE ${w} ORDER BY p.id DESC ${pageSql}`,
     [...params, offset, limit],
   );
@@ -156,6 +158,34 @@ router.post('/import', superAdminOnly, async (req, res) => {
     return { created: created.length, first: created[0] || null, last: created[created.length - 1] || null, skipped };
   });
   res.json(result);
+});
+
+/* ---------- Patient files: every report / scan of the patient (Patient List → Files, Patient History) ---------- */
+
+// GET /api/patients/:id/attachments – all files of the patient: added here and uploaded with any visit (no file contents)
+router.get('/:id/attachments', requirePermission('patient.view', 'patient.history'), async (req, res) => {
+  const id = toId(req.params.id);
+  const rows = await query(`${ATTACH_SELECT} WHERE a.patient_id = ? AND a.clinic_id = ? ORDER BY a.uploaded_at DESC, a.id DESC`, [id, req.clinicId]);
+  res.json({ rows });
+});
+
+// POST /api/patients/:id/attachments?type=photo|pdf&category=&name=  (body: the file) – a file of the patient, not of one visit
+router.post('/:id/attachments', requirePermission('patient.edit', 'vitals.record', 'bill.create'), async (req, res) => {
+  const id = toId(req.params.id);
+  const [p] = await query('SELECT id FROM patients WHERE id = ? AND clinic_id = ?', [id, req.clinicId]);
+  if (!p) throw notFound('Patient');
+  res.status(201).json(await saveAttachment(req, { patientId: id }));
+});
+
+// GET /api/patients/attachments/:attId/file – the file itself (opened in the browser)
+router.get('/attachments/:attId/file', requirePermission('patient.view', 'patient.history'), async (req, res) => {
+  await sendAttachment(req, res, toId(req.params.attId));
+});
+
+// DELETE /api/patients/attachments/:attId
+router.delete('/attachments/:attId', requirePermission('patient.edit', 'vitals.record', 'bill.create'), async (req, res) => {
+  await deleteAttachment(req, toId(req.params.attId));
+  res.json({ ok: true });
 });
 
 router.get('/:id', requirePermission('patient.view'), async (req, res) => {

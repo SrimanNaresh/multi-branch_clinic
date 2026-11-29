@@ -11,6 +11,7 @@ import Icon from '../../components/Icon.jsx';
 import { DosDontSummary } from '../../components/DosDontList.jsx';
 import { PastHistorySummary } from '../../components/PastHistoryList.jsx';
 import ComparativeStudy from '../../components/ComparativeStudy.jsx';
+import Attachments from '../../components/Attachments.jsx';
 
 function PatientSearch() {
   const { t } = useT();
@@ -82,6 +83,10 @@ export default function PatientHistory({ params }) {
         actions={<Button variant="ghost" onClick={() => navigate('/doctor/history')}>{t('history.another')}</Button>}
       />
       <ComparativeHistory patientId={patient.id} />
+      <Card>
+        <Attachments patient={{ id: patient.id, name: patient.name }}
+          canEdit={auth.can('patient.edit') || auth.can('vitals.record') || auth.can('bill.create')} />
+      </Card>
       {!visits.length && <Card><Empty>{t('history.noVisits')}</Empty></Card>}
       <ol className="timeline">
         {visits.map((v) => (

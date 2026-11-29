@@ -7,6 +7,7 @@ import { ageLabel, fmtDate, genderLabel } from '../../lib/format.js';
 import { Button, Card, DataTable, ErrorBox, Loading, Modal, PageHeader, Pagination, SearchBox, StatusBadge, useAsync, useDebounced, useToast } from '../../components/ui.jsx';
 import Icon, { PatientCardIcon } from '../../components/Icon.jsx';
 import PatientImportButtons, { PatientDownloadButton } from '../../components/PatientImport.jsx';
+import Attachments from '../../components/Attachments.jsx';
 
 export default function PatientList({ query }) {
   const { t } = useT();
@@ -14,6 +15,8 @@ export default function PatientList({ query }) {
   const [q, setQ] = useState(query.q || '');
   const [page, setPage] = useState(1);
   const [card, setCard] = useState(null);
+  const [files, setFiles] = useState(null);   // patient whose Files pop-up is open
+  const canUpload = auth.can('patient.edit') || auth.can('vitals.record') || auth.can('bill.create');
   const dq = useDebounced(q);
   const list = useAsync(() => api('/patients', { query: { q: dq, page } }), [dq, page]);
   const toast = useToast();
@@ -51,6 +54,16 @@ export default function PatientList({ query }) {
         <button type="button" className="icon-btn img-btn" title={t('patients.card')} aria-label={t('patients.card')}
           onClick={(e) => { e.stopPropagation(); setCard(r); }}>
           <PatientCardIcon />
+        </button>
+      ),
+    },
+    {
+      key: '_files', label: t('patients.files'), className: 'col-center',
+      render: (r) => (
+        <button type="button" className="icon-btn files-btn" title={t('attach.patientTitle')} aria-label={t('attach.patientTitle')}
+          onClick={(e) => { e.stopPropagation(); setFiles(r); }}>
+          <Icon name="folder" size={18} />
+          {r.file_count > 0 && <span className="files-count">{r.file_count}</span>}
         </button>
       ),
     },
@@ -95,6 +108,11 @@ export default function PatientList({ query }) {
           </>
         )}
       </Card>
+      {files && (
+        <Modal title={`${t('attach.patientTitle')} – ${files.patient_code}`} onClose={() => { setFiles(null); list.reload(); }}>
+          <Attachments patient={{ id: files.id, name: files.name }} canEdit={canUpload} />
+        </Modal>
+      )}
       {card && (
         <Modal title={t('patients.card')} onClose={() => setCard(null)}
           footer={<Button onClick={printCard}><Icon name="print" size={16} /> {t('billing.print')}</Button>}>

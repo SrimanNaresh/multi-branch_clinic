@@ -341,6 +341,11 @@ export default {
   'attach.err.size': 'கோப்பு 5 MB ஐ விடப் பெரியது.',
   'attach.err.mismatch': 'இந்தக் கோப்பு தேர்ந்தெடுத்த வகையுடன் பொருந்தவில்லை. புகைப்படம்: JPG, PNG, WEBP; PDF: PDF கோப்புகள்.',
   'attach.err.category': 'பிரிவு அதிகபட்சம் 60 எழுத்துகள்.',
+  'attach.patientTitle': 'நோயாளி கோப்புகள்',
+  'attach.patientSubtitle': '{name} அவர்களின் பழைய அறிக்கைகள், ஸ்கேன்கள், பதிவுகள் மற்றும் வருகைகளில் பதிவேற்றிய அனைத்து கோப்புகள்',
+  'attach.patientFile': 'நோயாளி கோப்பு',
+  'attach.visitOn': 'வருகை {date}',
+  'attach.download': 'பதிவிறக்கு',
 
   // doctor time slots
   'slots.title': 'நேர இடைவெளிகள்',
@@ -375,6 +380,7 @@ export default {
   'patients.searchHint': 'பெயர், கைபேசி அல்லது நோயாளி எண் மூலம் தேடு…',
   'patients.count': '{n} நோயாளிகள்',
   'patients.card': 'நோயாளி அட்டை',
+  'patients.files': 'கோப்புகள்',
   'patients.registeredOn': 'பதிவு தேதி',
   'patients.visits': 'வருகைகள்',
   'patients.lastVisit': 'கடைசி வருகை',

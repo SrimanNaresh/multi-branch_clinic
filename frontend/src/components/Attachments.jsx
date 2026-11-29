@@ -1,4 +1,5 @@
-// Lab Reports & Scans: Photo / PDF files uploaded with the vital signs of one queue entry.
+// Lab Reports & Scans: Photo / PDF files uploaded with the vital signs of one queue entry,
+// or (patient prop) all files of one patient – Patient List → Files, Patient History.
 // Rules (types, 5 MB limit) live in shared/attachments.js so the API checks exactly the same thing.
 import { useEffect, useRef, useState } from 'react';
 import { api, apiBlob, apiUpload } from '../lib/api.js';
@@ -9,7 +10,8 @@ import { Button, Empty, ErrorBox, Input, Loading, Select, useAsync, useToast } f
 import Icon from './Icon.jsx';
 
 // showHead = false: just the files, without the "Lab Reports & Scans" heading (Examine → Vital signs)
-export default function Attachments({ entry, canEdit = true, showHead = true }) {
+// patient = { id, name }: the patient's own files (not tied to a visit) plus every visit's files, instead of one queue entry
+export default function Attachments({ entry, patient, canEdit = true, showHead = true }) {
   const { t } = useT();
   const toast = useToast();
   const fileInput = useRef(null);
@@ -20,14 +22,17 @@ export default function Attachments({ entry, canEdit = true, showHead = true }) 
   const [category, setCategory] = useState('');
   const [uploading, setUploading] = useState(false);
   const [busyId, setBusyId] = useState(null);
-  const list = useAsync(() => api(`/queue/${entry.id}/attachments`), [entry.id]);
+  const [viewing, setViewing] = useState(null);   // { url, name, isPdf } of the file open in the viewer
+  const base = patient ? `/patients/${patient.id}` : `/queue/${entry.id}`;
+  const fileBase = patient ? '/patients/attachments' : '/queue/attachments';
+  const list = useAsync(() => api(`${base}/attachments`), [base]);
 
   async function upload(file) {
     const err = checkAttachment({ type, mime: file.type, size: file.size, category });
     if (err) { toast(t(`attach.err.${err}`), 'error'); return; }
     setUploading(true);
     try {
-      await apiUpload(`/queue/${entry.id}/attachments`, file, { query: { type, category: category.trim(), name: file.name } });
+      await apiUpload(`${base}/attachments`, file, { query: { type, category: category.trim(), name: file.name } });
       toast(t('attach.uploaded', { name: file.name }));
       setCategory('');
       list.reload();
@@ -82,28 +87,29 @@ export default function Attachments({ entry, canEdit = true, showHead = true }) 
   // leaving Photo (or the pop-up) turns the camera off
   useEffect(() => { if (type !== 'photo') setStream(null); }, [type]);
 
+  // View: the file opens inside this screen (FileViewer pop-up), not in another browser tab
   async function view(a) {
-    // open the tab right away (inside the click) so the browser does not block it, then load the file into it
-    const win = window.open('', '_blank');
     setBusyId(a.id);
     try {
-      const blob = await apiBlob(`/queue/attachments/${a.id}/file`);
-      const url = URL.createObjectURL(blob);
-      if (win) win.location.href = url; else window.location.assign(url);
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      const blob = await apiBlob(`${fileBase}/${a.id}/file`);
+      setViewing({ url: URL.createObjectURL(blob), name: a.file_name, isPdf: a.file_type === 'pdf' });
     } catch (ex) {
-      win?.close();
       toast(ex.message, 'error');
     } finally {
       setBusyId(null);
     }
   }
 
+  function closeViewer() {
+    if (viewing) URL.revokeObjectURL(viewing.url);
+    setViewing(null);
+  }
+
   async function remove(a) {
     if (!window.confirm(t('attach.deleteConfirm', { name: a.file_name }))) return;
     setBusyId(a.id);
     try {
-      await api(`/queue/attachments/${a.id}`, { method: 'DELETE' });
+      await api(`${fileBase}/${a.id}`, { method: 'DELETE' });
       list.reload();
     } catch (ex) {
       toast(ex.message, 'error');
@@ -119,8 +125,8 @@ export default function Attachments({ entry, canEdit = true, showHead = true }) 
         <header className="attach-head">
           <span className="attach-icon"><Icon name="folder" size={16} /></span>
           <div>
-            <h3>{t('attach.title')}</h3>
-            <p className="muted small">{t('attach.subtitle', { name: entry.patient_name })}</p>
+            <h3>{t(patient ? 'attach.patientTitle' : 'attach.title')}</h3>
+            <p className="muted small">{patient ? t('attach.patientSubtitle', { name: patient.name }) : t('attach.subtitle', { name: entry.patient_name })}</p>
           </div>
         </header>
       )}
@@ -176,7 +182,7 @@ export default function Attachments({ entry, canEdit = true, showHead = true }) 
                 <span className="attach-main">
                   <b title={a.file_name}>{a.file_name}</b>
                   <span className="muted small">
-                    {[a.category, t(`attach.type.${a.file_type}`), fileSize(a.size_bytes), fmtDate(a.uploaded_at, true), a.uploaded_by_name].filter(Boolean).join(' · ')}
+                    {[a.category, patient && (a.queue_date ? t('attach.visitOn', { date: fmtDate(a.queue_date) }) : t('attach.patientFile')), t(`attach.type.${a.file_type}`), fileSize(a.size_bytes), fmtDate(a.uploaded_at, true), a.uploaded_by_name].filter(Boolean).join(' · ')}
                   </span>
                 </span>
                 <span className="attach-actions">
@@ -195,6 +201,41 @@ export default function Attachments({ entry, canEdit = true, showHead = true }) 
           </ul>
         )}
       </div>
+      {viewing && <FileViewer file={viewing} onClose={closeViewer} />}
     </section>
+  );
+}
+
+/** Shows one uploaded file (PDF or photo) in a pop-up on this screen. Escape closes only the viewer, not a pop-up behind it. */
+function FileViewer({ file, onClose }) {
+  const { t } = useT();
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      e.stopImmediatePropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
+  return (
+    <div className="modal-backdrop file-viewer-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal file-viewer" role="dialog" aria-modal="true" aria-label={file.name}>
+        <div className="modal-head">
+          <h2 title={file.name}>{file.name}</h2>
+          <span className="row-actions">
+            <a className="btn btn-ghost btn-sm" href={file.url} download={file.name}>
+              <Icon name="download" size={14} /> {t('attach.download')}
+            </a>
+            <button type="button" className="icon-btn" onClick={onClose} aria-label={t('common.close')}>×</button>
+          </span>
+        </div>
+        <div className="file-viewer-body">
+          {file.isPdf
+            ? <iframe src={file.url} title={file.name} />
+            : <img src={file.url} alt={file.name} />}
+        </div>
+      </div>
+    </div>
   );
 }

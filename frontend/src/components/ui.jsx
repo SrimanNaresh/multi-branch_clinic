@@ -222,13 +222,19 @@ export function Pagination({ page, limit, total, onPage }) {
 /* ---------------- modal ---------------- */
 
 export function Modal({ title, onClose, children, footer, wide }) {
+  const backdrop = useRef(null);
   useEffect(() => {
-    const onKey = (e) => e.key === 'Escape' && onClose();
+    // Escape closes only the top-most pop-up (e.g. the file viewer opened from inside Patient Files)
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      const all = document.querySelectorAll('.modal-backdrop');
+      if (all[all.length - 1] === backdrop.current) onClose();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div ref={backdrop} className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`modal ${wide ? 'modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
         <div className="modal-head">
           <h2>{title}</h2>
