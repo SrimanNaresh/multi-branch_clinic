@@ -1094,6 +1094,33 @@ html[lang='ta'] .nav-title { text-transform: none; letter-spacing: 0; font-size:
 .attach-page-no { position: absolute; left: 4px; bottom: 4px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: rgba(0, 0, 0, .65); color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
 .attach-page-del { position: absolute; right: 3px; top: 3px; width: 22px; height: 22px; border: 0; border-radius: 50%; background: rgba(0, 0, 0, .6); color: #fff; font-size: 15px; line-height: 1; cursor: pointer; }
 .attach-page-del:hover { background: var(--danger, #c0392b); }
+.attach-page-img { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: pointer; }
+/* Doc Scanner editor (crop corners → filters), above the Files pop-up */
+.scan-backdrop { z-index: 60; }
+.modal.scan-editor { width: min(900px, 100%); height: calc(100vh - 32px); }
+.scan-body { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 12px; background: #3b3f42; overflow: hidden; }
+.scan-stage { position: relative; max-width: 100%; max-height: 100%; height: 100%; touch-action: none; user-select: none; }
+.scan-stage canvas { display: block; width: 100%; height: 100%; }
+.scan-stage svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.scan-shade { fill: rgba(0, 0, 0, .45); pointer-events: none; }
+.scan-frame { fill: none; stroke: #2ecc71; pointer-events: none; }
+.scan-handle { cursor: grab; }
+.scan-handle.dragging { cursor: grabbing; }
+.scan-handle circle:not(.scan-hit) { fill: rgba(46, 204, 113, .35); stroke: #fff; }
+.scan-handle.dragging circle:not(.scan-hit) { fill: rgba(46, 204, 113, .8); }
+.scan-hit { fill: transparent; }
+.scan-preview { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+.scan-preview canvas { max-width: 100%; max-height: 100%; box-shadow: 0 2px 12px rgba(0, 0, 0, .4); background: #fff; }
+.scan-busy { position: absolute; inset: auto 0 12px; margin: auto; width: max-content; padding: 6px 14px; border-radius: 16px; background: rgba(0, 0, 0, .7); color: #fff; font-size: 13px; }
+.scan-error { color: #fff; background: #c0392b; padding: 8px 12px; border-radius: 8px; }
+.scan-foot { display: grid; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.scan-hint { margin: 0; }
+.scan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.scan-spacer { flex: 1; }
+.scan-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.scan-filter { padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.scan-filter.active { background: var(--brand, #1c4e63); border-color: var(--brand, #1c4e63); color: #fff; }
+.scan-filter:disabled { opacity: .6; cursor: wait; }
 .attach + .form-actions { padding-top: 14px; border-top: 1px solid var(--line); }
 .attach-hint { margin: -4px 0 0; }
 .attach-list { border-top: 1px solid var(--line); padding-top: 4px; }

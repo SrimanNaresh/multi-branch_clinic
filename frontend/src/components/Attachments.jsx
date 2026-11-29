@@ -8,10 +8,12 @@ import { fmtDate } from '../lib/format.js';
 import { ATTACHMENT_TYPES, CATEGORY_MAX, checkAttachment, fileSize } from '../../../shared/attachments.js';
 import { Button, Empty, ErrorBox, Input, Loading, Select, useAsync, useToast } from './ui.jsx';
 import Icon from './Icon.jsx';
+import ScanEditor from './ScanEditor.jsx';
+import { fitCanvas } from '../lib/docScan.js';
 
-// Take Photo pages: longest side at most 1600 px, JPEG 80 % – keeps a 10-page PDF well under the 5 MB limit
-const PAGE_MAX_PX = 1600;
+// Scanned pages: longest side at most 1600 px (docScan SCAN_MAX_PX), JPEG 80 % – a 10-page PDF stays well under 5 MB
 const PAGE_QUALITY = 0.8;
+const SCAN_SOURCE_PX = 2400;   // the photo kept for (re-)editing a page
 
 // showHead = false: just the files, without the "Lab Reports & Scans" heading (Examine → Vital signs)
 // patient = { id, name }: the patient's own files (not tied to a visit) plus every visit's files, instead of one queue entry
@@ -26,9 +28,11 @@ export default function Attachments({ entry, patient, canEdit = true, showHead =
   const [category, setCategory] = useState('');
   const [uploading, setUploading] = useState(false);
   const [busyId, setBusyId] = useState(null);
-  const [viewing, setViewing] = useState(null);
-  const [pages, setPages] = useState([]);   // Take Photo: photos waiting to be saved as one PDF
-  const [merging, setMerging] = useState(false);   // { url, name, isPdf } of the file open in the viewer
+  const [viewing, setViewing] = useState(null);   // { url, name, isPdf } of the file open in the viewer
+  const [pages, setPages] = useState([]);   // Take Photo: scanned pages waiting to be saved as one PDF
+  const [merging, setMerging] = useState(false);
+  const [scanning, setScanning] = useState(null);   // { src, initial, target } – photo open in the Doc Scanner editor
+  const [lastFilter, setLastFilter] = useState('bw');   // the next photo starts with the filter chosen last
   const base = patient ? `/patients/${patient.id}` : `/queue/${entry.id}`;
   const fileBase = patient ? '/patients/attachments' : '/queue/attachments';
   const list = useAsync(() => api(`${base}/attachments`), [base]);
@@ -52,28 +56,49 @@ export default function Attachments({ entry, patient, canEdit = true, showHead =
     }
   }
 
-  /* ---- Take Photo: several photos (pages) merged into one PDF ---- */
+  /* ---- Doc Scanner: every photo is cropped / straightened / cleaned (ScanEditor) before it is kept ---- */
 
-  function addPage(source, w, h) {
-    const scale = Math.min(1, PAGE_MAX_PX / Math.max(w, h));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(w * scale);
-    canvas.height = Math.round(h * scale);
-    canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
-    const page = { id: Date.now() + Math.random(), url: canvas.toDataURL('image/jpeg', PAGE_QUALITY), w: canvas.width, h: canvas.height };
-    setPages((p) => [...p, page]);
+  // target: { kind: 'page' } new PDF page · { kind: 'page', pageId } edit that page again · { kind: 'gallery', name } one photo file
+  function startScan(source, w, h, target) {
+    const src = fitCanvas(source, w, h, SCAN_SOURCE_PX).toDataURL('image/jpeg', 0.92);
+    setScanning({ src, initial: { filter: lastFilter }, target });
   }
+
+  function scanFile(f, target) {
+    const img = new Image();
+    const url = URL.createObjectURL(f);
+    img.onload = () => { startScan(img, img.naturalWidth, img.naturalHeight, target); URL.revokeObjectURL(url); };
+    img.onerror = () => { URL.revokeObjectURL(url); toast(t('attach.err.mismatch'), 'error'); };
+    img.src = url;
+  }
+
+  function scanDone({ canvas, settings }) {
+    const { target, src } = scanning;
+    setScanning(null);
+    setLastFilter(settings.filter);
+    if (target.kind === 'gallery') {
+      canvas.toBlob((blob) => {
+        if (!blob) { toast(t('scan.err.load'), 'error'); return; }
+        const baseName = (target.name || 'photo').replace(/\.[^.]+$/, '');
+        upload(new File([blob], `scan-${baseName}.jpg`, { type: 'image/jpeg' }), 'photo');
+      }, 'image/jpeg', PAGE_QUALITY);
+      return;
+    }
+    const page = { id: target.pageId || Date.now() + Math.random(), url: canvas.toDataURL('image/jpeg', PAGE_QUALITY), w: canvas.width, h: canvas.height, src, settings };
+    setPages((p) => (target.pageId ? p.map((x) => (x.id === target.pageId ? page : x)) : [...p, page]));
+  }
+
+  function editPage(pg) {
+    setScanning({ src: pg.src, initial: pg.settings, target: { kind: 'page', pageId: pg.id } });
+  }
+
+  /* ---- Take Photo: several scanned pages merged into one PDF ---- */
 
   // phones without live camera access: each photo from the camera app becomes the next page
   function pickCameraPhoto(e) {
     const f = e.target.files?.[0];
     e.target.value = '';
-    if (!f) return;
-    const img = new Image();
-    const url = URL.createObjectURL(f);
-    img.onload = () => { addPage(img, img.naturalWidth, img.naturalHeight); URL.revokeObjectURL(url); };
-    img.onerror = () => { URL.revokeObjectURL(url); toast(t('attach.err.mismatch'), 'error'); };
-    img.src = url;
+    if (f) scanFile(f, { kind: 'page' });
   }
 
   async function savePdf() {
@@ -113,7 +138,10 @@ export default function Attachments({ entry, patient, canEdit = true, showHead =
   function pickFile(e) {
     const f = e.target.files?.[0];
     e.target.value = '';
-    if (f) upload(f);
+    if (!f) return;
+    // Gallery photo → Doc Scanner first; a PDF is uploaded as it is
+    if (type === 'photo' && ATTACHMENT_TYPES.photo.mimes.includes(f.type)) scanFile(f, { kind: 'gallery', name: f.name });
+    else upload(f);
   }
 
   async function openCamera() {
@@ -134,7 +162,7 @@ export default function Attachments({ entry, patient, canEdit = true, showHead =
     const v = videoRef.current;
     if (!v?.videoWidth) return;
     const canvas = document.createElement('canvas');
-    addPage(v, v.videoWidth, v.videoHeight);   // camera stays open for the next page
+    startScan(v, v.videoWidth, v.videoHeight, { kind: 'page' });   // camera stays open for the next page
   }
 
   // show the live camera in the <video>, and always release the camera when it closes or the pop-up goes away
@@ -225,7 +253,9 @@ export default function Attachments({ entry, patient, canEdit = true, showHead =
             <ol className="attach-pages">
               {pages.map((pg, i) => (
                 <li key={pg.id}>
-                  <img src={pg.url} alt={t('attach.pageN', { n: i + 1 })} />
+                  <button type="button" className="attach-page-img" title={t('scan.editPage')} disabled={merging || uploading} onClick={() => editPage(pg)}>
+                    <img src={pg.url} alt={t('attach.pageN', { n: i + 1 })} />
+                  </button>
                   <span className="attach-page-no">{i + 1}</span>
                   <button type="button" className="attach-page-del" title={t('attach.removePage')} aria-label={t('attach.removePage')}
                     disabled={merging || uploading} onClick={() => setPages((p) => p.filter((x) => x.id !== pg.id))}>×</button>
@@ -278,6 +308,11 @@ export default function Attachments({ entry, patient, canEdit = true, showHead =
         )}
       </div>
       {viewing && <FileViewer file={viewing} onClose={closeViewer} />}
+      {scanning && (
+        <ScanEditor src={scanning.src} initial={scanning.initial}
+          doneLabel={scanning.target.kind === 'gallery' ? t('scan.save') : scanning.target.pageId ? t('scan.done') : t('scan.addPage')}
+          onDone={scanDone} onCancel={() => setScanning(null)} />
+      )}
     </section>
   );
 }
