@@ -346,6 +346,12 @@ export default {
   'attach.patientFile': 'நோயாளி கோப்பு',
   'attach.visitOn': 'வருகை {date}',
   'attach.download': 'பதிவிறக்கு',
+  'attach.captureNext': 'அடுத்த பக்கம் பிடி',
+  'attach.pagesHint': 'ஒவ்வொரு பக்கத்தையும் பிடித்து, பின் PDF ஆக சேமி அழுத்தவும் – எல்லா படங்களும் ஒரே PDF கோப்பாக சேமிக்கப்படும்.',
+  'attach.pageN': 'பக்கம் {n}',
+  'attach.removePage': 'இந்தப் பக்கத்தை நீக்கு',
+  'attach.savePdf': 'PDF ஆக சேமி ({n})',
+  'attach.discardPages': 'பிடித்த {n} பக்கங்களை நீக்கவா?',
 
   // doctor time slots
   'slots.title': 'நேர இடைவெளிகள்',

@@ -9,6 +9,10 @@ import { ATTACHMENT_TYPES, CATEGORY_MAX, checkAttachment, fileSize } from '../..
 import { Button, Empty, ErrorBox, Input, Loading, Select, useAsync, useToast } from './ui.jsx';
 import Icon from './Icon.jsx';
 
+// Take Photo pages: longest side at most 1600 px, JPEG 80 % – keeps a 10-page PDF well under the 5 MB limit
+const PAGE_MAX_PX = 1600;
+const PAGE_QUALITY = 0.8;
+
 // showHead = false: just the files, without the "Lab Reports & Scans" heading (Examine → Vital signs)
 // patient = { id, name }: the patient's own files (not tied to a visit) plus every visit's files, instead of one queue entry
 export default function Attachments({ entry, patient, canEdit = true, showHead = true }) {
@@ -22,25 +26,88 @@ export default function Attachments({ entry, patient, canEdit = true, showHead =
   const [category, setCategory] = useState('');
   const [uploading, setUploading] = useState(false);
   const [busyId, setBusyId] = useState(null);
-  const [viewing, setViewing] = useState(null);   // { url, name, isPdf } of the file open in the viewer
+  const [viewing, setViewing] = useState(null);
+  const [pages, setPages] = useState([]);   // Take Photo: photos waiting to be saved as one PDF
+  const [merging, setMerging] = useState(false);   // { url, name, isPdf } of the file open in the viewer
   const base = patient ? `/patients/${patient.id}` : `/queue/${entry.id}`;
   const fileBase = patient ? '/patients/attachments' : '/queue/attachments';
   const list = useAsync(() => api(`${base}/attachments`), [base]);
 
-  async function upload(file) {
-    const err = checkAttachment({ type, mime: file.type, size: file.size, category });
-    if (err) { toast(t(`attach.err.${err}`), 'error'); return; }
+  // fileType: 'photo' | 'pdf' – defaults to the chosen Attachment Type (Take Photo saves its pages as a PDF)
+  async function upload(file, fileType = type) {
+    const err = checkAttachment({ type: fileType, mime: file.type, size: file.size, category });
+    if (err) { toast(t(`attach.err.${err}`), 'error'); return false; }
     setUploading(true);
     try {
-      await apiUpload(`${base}/attachments`, file, { query: { type, category: category.trim(), name: file.name } });
+      await apiUpload(`${base}/attachments`, file, { query: { type: fileType, category: category.trim(), name: file.name } });
       toast(t('attach.uploaded', { name: file.name }));
       setCategory('');
       list.reload();
+      return true;
     } catch (ex) {
       toast(ex.message, 'error');
+      return false;
     } finally {
       setUploading(false);
     }
+  }
+
+  /* ---- Take Photo: several photos (pages) merged into one PDF ---- */
+
+  function addPage(source, w, h) {
+    const scale = Math.min(1, PAGE_MAX_PX / Math.max(w, h));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(w * scale);
+    canvas.height = Math.round(h * scale);
+    canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+    const page = { id: Date.now() + Math.random(), url: canvas.toDataURL('image/jpeg', PAGE_QUALITY), w: canvas.width, h: canvas.height };
+    setPages((p) => [...p, page]);
+  }
+
+  // phones without live camera access: each photo from the camera app becomes the next page
+  function pickCameraPhoto(e) {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    const img = new Image();
+    const url = URL.createObjectURL(f);
+    img.onload = () => { addPage(img, img.naturalWidth, img.naturalHeight); URL.revokeObjectURL(url); };
+    img.onerror = () => { URL.revokeObjectURL(url); toast(t('attach.err.mismatch'), 'error'); };
+    img.src = url;
+  }
+
+  async function savePdf() {
+    if (!pages.length) return;
+    setMerging(true);
+    try {
+      const { jsPDF } = await import('jspdf');
+      let doc;
+      for (const pg of pages) {
+        // A4 page in the photo's own orientation, photo fitted inside a 8 mm margin
+        const orient = pg.w > pg.h ? 'landscape' : 'portrait';
+        if (!doc) doc = new jsPDF({ orientation: orient, unit: 'mm', format: 'a4', compress: true });
+        else doc.addPage('a4', orient);
+        const pw = doc.internal.pageSize.getWidth();
+        const ph = doc.internal.pageSize.getHeight();
+        const k = Math.min((pw - 16) / pg.w, (ph - 16) / pg.h);
+        const w = pg.w * k;
+        const h = pg.h * k;
+        doc.addImage(pg.url, 'JPEG', (pw - w) / 2, (ph - h) / 2, w, h, undefined, 'FAST');
+      }
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+      const file = new File([doc.output('blob')], `photos-${stamp}.pdf`, { type: 'application/pdf' });
+      if (await upload(file, 'pdf')) { setPages([]); closeCamera(); }
+    } catch (ex) {
+      toast(ex.message, 'error');
+    } finally {
+      setMerging(false);
+    }
+  }
+
+  function discardPages() {
+    if (pages.length && !window.confirm(t('attach.discardPages', { n: pages.length }))) return;
+    setPages([]);
+    closeCamera();
   }
 
   function pickFile(e) {
@@ -67,15 +134,7 @@ export default function Attachments({ entry, patient, canEdit = true, showHead =
     const v = videoRef.current;
     if (!v?.videoWidth) return;
     const canvas = document.createElement('canvas');
-    canvas.width = v.videoWidth;
-    canvas.height = v.videoHeight;
-    canvas.getContext('2d').drawImage(v, 0, 0);
-    canvas.toBlob((blob) => {
-      if (!blob) return;
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
-      closeCamera();
-      upload(new File([blob], `photo-${stamp}.jpg`, { type: 'image/jpeg' }));
-    }, 'image/jpeg', 0.9);
+    addPage(v, v.videoWidth, v.videoHeight);   // camera stays open for the next page
   }
 
   // show the live camera in the <video>, and always release the camera when it closes or the pop-up goes away
@@ -85,7 +144,7 @@ export default function Attachments({ entry, patient, canEdit = true, showHead =
   }, [stream]);
 
   // leaving Photo (or the pop-up) turns the camera off
-  useEffect(() => { if (type !== 'photo') setStream(null); }, [type]);
+  useEffect(() => { if (type !== 'photo') { setStream(null); setPages([]); } }, [type]);
 
   // View: the file opens inside this screen (FileViewer pop-up), not in another browser tab
   async function view(a) {
@@ -155,17 +214,34 @@ export default function Attachments({ entry, patient, canEdit = true, showHead =
           )}
           <input ref={fileInput} type="file" hidden accept={type ? ATTACHMENT_TYPES[type].accept : undefined} onChange={pickFile} />
           {/* fallback when the browser has no live camera access (e.g. plain http on a LAN address): phones open their camera app */}
-          <input ref={cameraInput} type="file" hidden accept="image/*" capture="environment" onChange={pickFile} />
+          <input ref={cameraInput} type="file" hidden accept="image/*" capture="environment" onChange={pickCameraPhoto} />
         </div>
       )}
-      {canEdit && stream && (
+      {canEdit && (stream || pages.length > 0) && (
         <div className="attach-camera">
-          <video ref={videoRef} autoPlay playsInline muted />
+          {stream && <video ref={videoRef} autoPlay playsInline muted />}
+          <p className="muted small">{t('attach.pagesHint')}</p>
+          {pages.length > 0 && (
+            <ol className="attach-pages">
+              {pages.map((pg, i) => (
+                <li key={pg.id}>
+                  <img src={pg.url} alt={t('attach.pageN', { n: i + 1 })} />
+                  <span className="attach-page-no">{i + 1}</span>
+                  <button type="button" className="attach-page-del" title={t('attach.removePage')} aria-label={t('attach.removePage')}
+                    disabled={merging || uploading} onClick={() => setPages((p) => p.filter((x) => x.id !== pg.id))}>×</button>
+                </li>
+              ))}
+            </ol>
+          )}
           <div className="attach-btns">
-            <Button type="button" loading={uploading} onClick={capture}>
-              <Icon name="camera" size={16} /> {t('attach.capture')}
+            <Button type="button" variant={pages.length ? 'ghost' : 'primary'} disabled={merging || uploading}
+              onClick={stream ? capture : () => cameraInput.current?.click()}>
+              <Icon name="camera" size={16} /> {pages.length ? t('attach.captureNext') : t('attach.capture')}
             </Button>
-            <Button type="button" variant="ghost" onClick={closeCamera}>{t('common.cancel')}</Button>
+            <Button type="button" disabled={!pages.length} loading={merging || uploading} onClick={savePdf}>
+              <Icon name="file" size={16} /> {t('attach.savePdf', { n: pages.length })}
+            </Button>
+            <Button type="button" variant="ghost" disabled={merging || uploading} onClick={discardPages}>{t('common.cancel')}</Button>
           </div>
         </div>
       )}

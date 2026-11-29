@@ -1086,7 +1086,14 @@ html[lang='ta'] .nav-title { text-transform: none; letter-spacing: 0; font-size:
 .attach-form .btn { align-self: end; justify-self: start; }
 .attach-btns { display: flex; flex-wrap: wrap; gap: 8px; align-self: end; }
 .attach-camera { display: grid; gap: 10px; justify-items: start; }
-.attach-camera video { width: 100%; max-width: 480px; border-radius: 10px; background: #000; }
+.attach-camera video { width: 100%; max-width: 480px; max-height: 45vh; object-fit: contain; border-radius: 10px; background: #000; }
+/* Take Photo: captured pages waiting to be saved as one PDF */
+.attach-pages { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }
+.attach-pages li { position: relative; width: 84px; height: 112px; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.attach-pages img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.attach-page-no { position: absolute; left: 4px; bottom: 4px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: rgba(0, 0, 0, .65); color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
+.attach-page-del { position: absolute; right: 3px; top: 3px; width: 22px; height: 22px; border: 0; border-radius: 50%; background: rgba(0, 0, 0, .6); color: #fff; font-size: 15px; line-height: 1; cursor: pointer; }
+.attach-page-del:hover { background: var(--danger, #c0392b); }
 .attach + .form-actions { padding-top: 14px; border-top: 1px solid var(--line); }
 .attach-hint { margin: -4px 0 0; }
 .attach-list { border-top: 1px solid var(--line); padding-top: 4px; }

@@ -345,6 +345,12 @@ export default {
   'attach.patientFile': 'Patient file',
   'attach.visitOn': 'Visit {date}',
   'attach.download': 'Download',
+  'attach.captureNext': 'Capture next page',
+  'attach.pagesHint': 'Capture each page, then Save as PDF – all photos are saved as one PDF file.',
+  'attach.pageN': 'Page {n}',
+  'attach.removePage': 'Remove this page',
+  'attach.savePdf': 'Save as PDF ({n})',
+  'attach.discardPages': 'Discard the {n} captured page(s)?',
 
   // doctor time slots
   'slots.title': 'Time slots',
