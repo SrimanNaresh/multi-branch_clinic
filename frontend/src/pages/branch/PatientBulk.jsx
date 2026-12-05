@@ -4,7 +4,7 @@
 // shows why.
 // Columns button: show / hide, move up / down and align (left / centre / right) each column; drag a heading's right
 // edge to widen it (double-click the edge for its normal width). Kept on this PC (localStorage).
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { api } from '../../lib/api.js';
 import { useT } from '../../lib/i18n.jsx';
 import { arrowMove } from '../../lib/tableKeys.js';
@@ -12,6 +12,7 @@ import { fmtDate } from '../../lib/format.js';
 import { Button, Card, Empty, ErrorBox, Input, Loading, Modal, PageHeader, Pagination, SearchBox, Select, useAsync, useDebounced, useToast } from '../../components/ui.jsx';
 import Icon from '../../components/Icon.jsx';
 import Attachments from '../../components/Attachments.jsx';
+import { ColGroup, ColumnsButton, ResizeHandle, useColumnLayout } from '../../components/BulkColumns.jsx';
 import { BLOOD_GROUPS } from '../../../../shared/patientImport.js';
 
 // [field, label key, input kind, normal width px, normal alignment]; Patient ID is always shown and always first
@@ -33,65 +34,7 @@ const FIELDS = [
 ];
 const FIXED = 'patient_code';
 const CODE_RE = /^[A-Z0-9][A-Z0-9-]{0,19}$/;   // same rule as the server
-const ALIGNS = [['left', 'pbulk.alignLeft', '⇤'], ['center', 'pbulk.alignCenter', '↔'], ['right', 'pbulk.alignRight', '⇥']];
-const STORE = 'sc_pbulk_cols';
-const EMPTY_LAYOUT = { hidden: [], order: [], align: {}, widths: {} };
-function loadLayout() {
-  try { return { ...EMPTY_LAYOUT, ...(JSON.parse(localStorage.getItem(STORE)) || {}) }; } catch { return EMPTY_LAYOUT; }
-}
 
-/** Column layout of this grid: order, hidden, alignment and width per column, kept on this PC */
-function useColumnLayout() {
-  const [layout, setLayoutState] = useState(loadLayout);
-  const setLayout = (fn) => setLayoutState((prev) => {
-    const next = fn(prev);
-    try { localStorage.setItem(STORE, JSON.stringify(next)); } catch { /* private mode */ }
-    return next;
-  });
-  // every column in its order: saved order first (unknown keys dropped), new columns after; Patient ID always first
-  const byKey = Object.fromEntries(FIELDS.map((f) => [f[0], f]));
-  const rest = [...layout.order.filter((k) => byKey[k] && k !== FIXED), ...FIELDS.map((f) => f[0]).filter((k) => k !== FIXED && !layout.order.includes(k))];
-  const all = [FIXED, ...rest].map((k) => byKey[k]);
-  const hidden = new Set(layout.hidden.filter((k) => k !== FIXED));
-  const visible = all.filter((f) => !hidden.has(f[0]));
-  const widthOf = (f) => Number(layout.widths[f[0]]) || f[3];
-  const alignOf = (f) => layout.align[f[0]] || f[4];
-
-  const toggle = (key) => setLayout((l) => ({
-    ...l, hidden: l.hidden.includes(key) ? l.hidden.filter((k) => k !== key) : [...l.hidden, key],
-  }));
-  const move = (key, dir) => setLayout((l) => {
-    const order = rest.slice();
-    const i = order.indexOf(key);
-    const j = i + dir;
-    if (i < 0 || j < 0 || j >= order.length) return l;
-    [order[i], order[j]] = [order[j], order[i]];
-    return { ...l, order };
-  });
-  const setAlign = (key, align) => setLayout((l) => ({ ...l, align: { ...l.align, [key]: align } }));
-  const setWidth = (key, w) => setLayout((l) => ({ ...l, widths: { ...l.widths, [key]: w } }));
-  const resetWidth = (key) => setLayout((l) => { const widths = { ...l.widths }; delete widths[key]; return { ...l, widths }; });
-  const reset = () => setLayout(() => EMPTY_LAYOUT);
-
-  /** Drag a heading's right edge: the column follows the pointer (the grid scrolls sideways when wider than the screen) */
-  function startResize(e, f) {
-    e.preventDefault();
-    e.stopPropagation();
-    const startX = e.clientX;
-    const w0 = widthOf(f);
-    const onMove = (ev) => setWidth(f[0], Math.max(50, Math.min(600, Math.round(w0 + ev.clientX - startX))));
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      document.body.classList.remove('col-resizing');
-    };
-    document.body.classList.add('col-resizing');
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  }
-
-  return { all, visible, hidden, widthOf, alignOf, toggle, move, setAlign, resetWidth, reset, startResize };
-}
 const asText = (v, kind) => {
   if (v == null) return '';
   if (kind === 'date') return String(v).slice(0, 10);
@@ -113,17 +56,7 @@ export default function PatientBulk() {
   const [files, setFiles] = useState(null);       // patient whose Files pop-up is open         // { row, code, patient } – the pop-up for an ID another patient has
   const editsRef = useRef(edits);
   editsRef.current = edits;
-  const cols = useColumnLayout();
-  const [colsOpen, setColsOpen] = useState(false);
-  const colsBox = useRef(null);
-  useEffect(() => {
-    if (!colsOpen) return undefined;
-    const close = (e) => { if (!colsBox.current?.contains(e.target)) setColsOpen(false); };
-    const esc = (e) => { if (e.key === 'Escape') setColsOpen(false); };
-    document.addEventListener('pointerdown', close);
-    document.addEventListener('keydown', esc);
-    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc); };
-  }, [colsOpen]);
+  const cols = useColumnLayout(FIELDS, [FIXED], 'sc_pbulk_cols');
   const dq = useDebounced(q);
   const [sort, setSort] = useState('code');       // Patient ID ascending; click the heading for descending
   const list = useAsync(() => api('/patients', { query: { q: dq, page, limit: 50, sort } }), [dq, page, sort]);
@@ -313,46 +246,7 @@ export default function PatientBulk() {
       <PageHeader compact title={t('menu.patientBulkUpdate')} subtitle={t('pbulk.subtitle')}
         actions={(
           <>
-            <span className="ips-cols" ref={colsBox}>
-              <Button size="sm" variant="ghost" className={colsOpen ? 'on' : ''} aria-expanded={colsOpen} onClick={() => setColsOpen((o) => !o)}>
-                <Icon name="grip" size={15} /> {t('ips.columns')}
-              </Button>
-              {colsOpen && (
-                <div className="ips-cols-menu pbulk-cols-menu" role="dialog" aria-label={t('ips.columns')}>
-                  <p className="muted">{t('pbulk.columnsHint')}</p>
-                  <div className="pbulk-cols-list">
-                    {cols.all.map((f, i) => {
-                      const [key, label] = f;
-                      const fixed = key === FIXED;
-                      return (
-                        <div key={key} className={`pbulk-cols-row ${cols.hidden.has(key) ? 'off' : ''}`}>
-                          <label className="ips-cols-item">
-                            <input type="checkbox" checked={!cols.hidden.has(key)} disabled={fixed} onChange={() => cols.toggle(key)} />
-                            {t(label)}
-                          </label>
-                          <span className="pbulk-cols-btns">
-                            <button type="button" className="icon-btn" disabled={fixed || i <= 1} title={t('pbulk.moveUp')} aria-label={`${t(label)} – ${t('pbulk.moveUp')}`}
-                              onClick={() => cols.move(key, -1)}>↑</button>
-                            <button type="button" className="icon-btn" disabled={fixed || i === cols.all.length - 1} title={t('pbulk.moveDown')} aria-label={`${t(label)} – ${t('pbulk.moveDown')}`}
-                              onClick={() => cols.move(key, 1)}>↓</button>
-                          </span>
-                          <span className="pbulk-cols-btns pbulk-align" role="group" aria-label={`${t(label)} – ${t('pbulk.align')}`}>
-                            {ALIGNS.map(([a, aLabel, sym]) => (
-                              <button key={a} type="button" className={`icon-btn ${cols.alignOf(f) === a ? 'on' : ''}`} title={t(aLabel)}
-                                aria-label={`${t(label)} – ${t(aLabel)}`} aria-pressed={cols.alignOf(f) === a} onClick={() => cols.setAlign(key, a)}>{sym}</button>
-                            ))}
-                          </span>
-                          <span className="pbulk-cols-w muted">{cols.widthOf(f)} px</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <div className="ips-cols-actions">
-                    <Button size="sm" variant="ghost" onClick={cols.reset}>{t('pbulk.resetLayout')}</Button>
-                  </div>
-                </div>
-              )}
-            </span>
+            <ColumnsButton cols={cols} />
             {changedCount > 0 && (
               <Button size="sm" variant="ghost" onClick={discard} disabled={saving}>{t('bulk.discard')}</Button>
             )}
@@ -403,9 +297,7 @@ export default function PatientBulk() {
           <>
             <div className="table-wrap po-lines bulk-grid patient-bulk">
               <table className="table" style={{ width: cols.visible.reduce((s, f) => s + cols.widthOf(f), 0) }}>
-                <colgroup>
-                  {cols.visible.map((f) => <col key={f[0]} style={{ width: cols.widthOf(f) }} />)}
-                </colgroup>
+                <ColGroup cols={cols} />
                 <thead>
                   <tr>
                     {cols.visible.map((f) => (
@@ -417,8 +309,7 @@ export default function PatientBulk() {
                             <span className="sr-only">{sort === 'code' ? t('pbulk.sortAsc') : t('pbulk.sortDesc')}</span>
                           </button>
                         ) : t(f[1])}
-                        <span className="col-resize" title={t('ips.dragWiden')} aria-hidden="true"
-                          onPointerDown={(e) => cols.startResize(e, f)} onDoubleClick={() => cols.resetWidth(f[0])} />
+                        <ResizeHandle cols={cols} f={f} />
                       </th>
                     ))}
                   </tr>

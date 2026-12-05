@@ -484,7 +484,7 @@ html[lang='ta'] .nav-title { text-transform: none; letter-spacing: 0; font-size:
 .sale-lines .po-item { min-width: 220px; }
 @media (max-width: 900px) { .form-grid.sale-head { grid-template-columns: 1fr; } }
 /* Pharmacy → Item → Bulk Update: editable grid, changed cells / rows marked until saved */
-.po-lines.bulk-grid { overflow-x: auto; }
+.po-lines.bulk-grid { overflow-x: auto; margin-left: 0; margin-right: 0; padding-left: 0; padding-right: 0; }   /* no side padding: nothing shows beside the sticky first column */
 .po-lines.bulk-grid .table td input, .po-lines.bulk-grid .table td select { width: 86px; height: 28px; padding: 0 5px; text-align: left; }
 .po-lines.bulk-grid .table td input[type=number] { width: 64px; text-align: right; }
 /* narrow columns: GST % and the Rack / Box codes are short */
@@ -512,6 +512,12 @@ html[lang='ta'] .nav-title { text-transform: none; letter-spacing: 0; font-size:
 .bulk-grid.patient-bulk .table th:nth-child(2) { background: var(--brand-50); }
 .bulk-grid.patient-bulk tr.bulk-changed td:nth-child(2) { background: transparent; }
 .bulk-grid.patient-bulk tr.bulk-error td:nth-child(2) { background: transparent; }
+/* Item Bulk Update uses the same Columns layout, but Item Code and Item Name (always first) both stay in view;
+   --c1 = Item Code's width, set on the table */
+.bulk-grid.patient-bulk.item-bulk .table th:nth-child(2), .bulk-grid.patient-bulk.item-bulk .table td:nth-child(2) { position: sticky; left: var(--c1); box-shadow: 2px 0 0 var(--line); }
+.bulk-grid.patient-bulk.item-bulk .table th:first-child, .bulk-grid.patient-bulk.item-bulk .table td:first-child { box-shadow: none; }
+.bulk-grid.patient-bulk.item-bulk tr.bulk-changed td:nth-child(2) { background: #fffaf0; }
+.bulk-grid.patient-bulk.item-bulk tr.bulk-error td:nth-child(2) { background: #fdf1ee; }
 .pbulk-cols-menu { width: min(460px, 92vw); }
 .pbulk-cols-list { display: flex; flex-direction: column; gap: 2px; max-height: 60vh; overflow-y: auto; }
 .pbulk-cols-row { display: grid; grid-template-columns: 1fr auto auto 56px; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 6px; }

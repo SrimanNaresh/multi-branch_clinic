@@ -1,27 +1,32 @@
 // Pharmacy → Item → Bulk Update: the item list as an editable table. Change values in as many rows as needed
 // (across pages and searches – changes are kept until saved or discarded), then one Save updates them all.
 // Changed cells are highlighted; if any row is wrong nothing is saved and that row shows why.
+// Columns button: show / hide, move, align and widen each column (Item Code and Item Name always shown, first).
 import { useState } from 'react';
 import { api } from '../../lib/api.js';
 import { useT } from '../../lib/i18n.jsx';
 import { arrowMove } from '../../lib/tableKeys.js';
 import { Button, Card, Empty, ErrorBox, Loading, PageHeader, Pagination, SearchBox, useAsync, useDebounced, useToast } from '../../components/ui.jsx';
 import Icon from '../../components/Icon.jsx';
+import { ColGroup, ColumnsButton, ResizeHandle, useColumnLayout } from '../../components/BulkColumns.jsx';
 
-// [field, label key, input kind] – 'list': a drop-down of that list's values
+// [field, label key, input kind, normal width px, normal alignment] – 'list': a drop-down of that list's values
 const FIELDS = [
-  ['category', 'items.category', 'list'],
-  ['potency', 'items.potency', 'list'],
-  ['pack', 'items.pack', 'list'],
-  ['hsn_code', 'items.hsn', 'text'],
-  ['manufacturer', 'items.manufacturer', 'text'],
-  ['mrp', 'items.mrp', 'num'],
-  ['cgst_percent', 'items.cgst', 'num'],
-  ['sgst_percent', 'items.sgst', 'num'],
-  ['rack', 'items.rack', 'text'],
-  ['box', 'items.box', 'text'],
-  ['status', 'field.status', 'status'],
+  ['item_code', 'items.code', 'code', 110, 'left'],
+  ['name', 'items.name', 'name', 220, 'left'],
+  ['category', 'items.category', 'list', 130, 'left'],
+  ['potency', 'items.potency', 'list', 120, 'left'],
+  ['pack', 'items.pack', 'list', 120, 'left'],
+  ['hsn_code', 'items.hsn', 'text', 110, 'left'],
+  ['manufacturer', 'items.manufacturer', 'text', 150, 'left'],
+  ['mrp', 'items.mrp', 'num', 90, 'right'],
+  ['cgst_percent', 'items.cgst', 'num', 80, 'right'],
+  ['sgst_percent', 'items.sgst', 'num', 80, 'right'],
+  ['rack', 'items.rack', 'text', 80, 'left'],
+  ['box', 'items.box', 'text', 80, 'left'],
+  ['status', 'field.status', 'status', 110, 'left'],
 ];
+const FIXED = ['item_code', 'name'];   // always shown, always first; they stay in view while the grid scrolls sideways
 const asText = (v, kind) => (v == null ? '' : kind === 'num' ? String(Number(v)) : String(v));
 
 export default function ItemBulk() {
@@ -51,6 +56,7 @@ export default function ItemBulk() {
     return value && !list.some((v) => v.toLowerCase() === value.toLowerCase()) ? [value, ...list] : list;
   };
   const changedCount = Object.keys(edits).length;
+  const cols = useColumnLayout(FIELDS, FIXED, 'sc_ibulk_cols');
 
   const valueOf = (item, field, kind) => (edits[item.id] && field in edits[item.id] ? edits[item.id][field] : asText(item[field], kind));
   function setValue(item, field, kind, value) {
@@ -97,6 +103,7 @@ export default function ItemBulk() {
       <PageHeader compact title={t('menu.bulkUpdate')} subtitle={t('bulk.subtitle')}
         actions={(
           <>
+            <ColumnsButton cols={cols} />
             {changedCount > 0 && (
               <Button size="sm" variant="ghost" onClick={() => { setEdits({}); setOriginals({}); setRowErrors({}); }} disabled={saving}>
                 {t('bulk.discard')}
@@ -124,41 +131,51 @@ export default function ItemBulk() {
         {list.loading && !list.data ? <Loading /> : <ErrorBox error={list.error} onRetry={list.reload} />}
         {list.data && (list.data.rows.length ? (
           <>
-            <div className="table-wrap po-lines bulk-grid">
-              <table className="table">
+            <div className="table-wrap po-lines bulk-grid patient-bulk item-bulk">
+              <table className="table" style={{ width: cols.visible.reduce((w, f) => w + cols.widthOf(f), 0), '--c1': `${cols.widthOf(cols.all[0])}px` }}>
+                <ColGroup cols={cols} />
                 <thead>
                   <tr>
-                    <th>{t('items.code')}</th>
-                    <th className="bulk-name">{t('items.name')}</th>
-                    {FIELDS.map(([f, label]) => <th key={f}>{t(label)}</th>)}
+                    {cols.visible.map((f) => (
+                      <th key={f[0]} style={{ textAlign: cols.alignOf(f) }}>
+                        {t(f[1])}
+                        <ResizeHandle cols={cols} f={f} />
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody onKeyDown={arrowMove}>
                   {list.data.rows.map((item) => (
                     <tr key={item.id} className={`${edits[item.id] ? 'bulk-changed' : ''} ${rowErrors[item.id] ? 'bulk-error' : ''}`}
                       title={rowErrors[item.id] || undefined}>
-                      <td className="muted">{item.item_code}</td>
-                      <td className="bulk-name"><b>{item.name}</b></td>
-                      {FIELDS.map(([f, label, kind]) => {
-                        const value = valueOf(item, f, kind);
-                        const changed = edits[item.id] && f in edits[item.id];
-                        const props = { 'aria-label': `${item.name} – ${t(label)}`, className: `bulk-${f} ${changed ? 'bulk-cell-changed' : ''}` };
+                      {cols.visible.map((f) => {
+                        const [field, label, kind] = f;
+                        const align = cols.alignOf(f);
+                        if (kind === 'code') return <td key={field} className="muted" style={{ textAlign: align }}>{item.item_code}</td>;
+                        if (kind === 'name') return <td key={field} className="bulk-name" style={{ textAlign: align }}><b>{item.name}</b></td>;
+                        const value = valueOf(item, field, kind);
+                        const changed = edits[item.id] && field in edits[item.id];
+                        const props = {
+                          'aria-label': `${item.name} – ${t(label)}`,
+                          className: `bulk-${field} ${changed ? 'bulk-cell-changed' : ''}`,
+                          style: { textAlign: align },
+                        };
                         return (
-                          <td key={f}>
+                          <td key={field} style={{ textAlign: align }}>
                             {kind === 'list' ? (
-                              <select {...props} value={value} onChange={(e) => setValue(item, f, kind, e.target.value)}>
+                              <select {...props} value={value} onChange={(e) => setValue(item, field, kind, e.target.value)}>
                                 <option value="">—</option>
-                                {choicesFor(f, value).map((v) => <option key={v} value={v}>{v}</option>)}
+                                {choicesFor(field, value).map((v) => <option key={v} value={v}>{v}</option>)}
                               </select>
                             ) : kind === 'status' ? (
-                              <select {...props} value={value} onChange={(e) => setValue(item, f, kind, e.target.value)}>
+                              <select {...props} value={value} onChange={(e) => setValue(item, field, kind, e.target.value)}>
                                 <option value="active">{t('status.active')}</option>
                                 <option value="inactive">{t('status.inactive')}</option>
                               </select>
                             ) : (
                               <input {...props} type={kind === 'num' ? 'number' : 'text'} min={kind === 'num' ? '0' : undefined}
                                 step={kind === 'num' ? '0.01' : undefined} inputMode={kind === 'num' ? 'decimal' : undefined}
-                                value={value} onChange={(e) => setValue(item, f, kind, e.target.value)} />
+                                value={value} onChange={(e) => setValue(item, field, kind, e.target.value)} />
                             )}
                           </td>
                         );
