@@ -59,12 +59,18 @@ router.get('/', requirePermission('patient.view'), async (req, res) => {
     params.push(req.query.status);
   }
   const w = where.join(' AND ');
+  // sort=code / code_desc: by Patient ID in number order (CLA-1152 before CLA-10001): the letters before the
+  // last digits, then those digits as a number; default newest first
+  const tail = "PATINDEX('%[^0-9]%', REVERSE(p.patient_code))";
+  const byCode = (dir) => `CASE WHEN ${tail} = 0 THEN '' ELSE LEFT(p.patient_code, LEN(p.patient_code) - ${tail} + 1) END ${dir},
+    TRY_CAST(CASE WHEN ${tail} = 0 THEN p.patient_code ELSE RIGHT(p.patient_code, ${tail} - 1) END AS BIGINT) ${dir}, p.patient_code ${dir}`;
+  const order = req.query.sort === 'code' ? byCode('ASC') : req.query.sort === 'code_desc' ? byCode('DESC') : 'p.id DESC';
   const [{ total }] = await query(`SELECT COUNT(*) AS total FROM patients p WHERE ${w}`, params);
   const rows = await query(
     `SELECT p.id, p.patient_code, p.name, p.gender, p.age_years, p.dob, p.mobile, p.alt_mobile, p.email, p.blood_group,
             p.address, p.city, p.status, p.created_at,
             (SELECT COUNT(*) FROM patient_attachments a WHERE a.patient_id = p.id AND a.clinic_id = p.clinic_id) AS file_count
-       FROM patients p WHERE ${w} ORDER BY p.id DESC ${pageSql}`,
+       FROM patients p WHERE ${w} ORDER BY ${order} ${pageSql}`,
     [...params, offset, limit],
   );
   res.json({ rows, total, page, limit });

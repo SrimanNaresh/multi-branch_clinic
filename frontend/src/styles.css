@@ -525,6 +525,9 @@ html[lang='ta'] .nav-title { text-transform: none; letter-spacing: 0; font-size:
 .bulk-grid.patient-bulk .table thead th .col-resize { right: 0; }
 .po-lines.bulk-grid .table td input.bulk-cell-error { border-color: var(--danger, #c0392b); background: #fdecea; color: #a32a1c; }
 .bulk-grid.patient-bulk .table td .files-btn { width: 32px; height: 28px; }
+.th-sort { all: unset; cursor: pointer; font: inherit; color: inherit; display: inline-flex; gap: 4px; align-items: center; }
+.th-sort:hover { color: var(--brand); }
+.th-sort:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .pbulk-dupe-hint { margin: 4px 0 12px; font-size: 13px; }
 .pbulk-dupe-error { margin-top: 12px; }
 .bulk-grid tr.bulk-changed td { background: #fffaf0; }

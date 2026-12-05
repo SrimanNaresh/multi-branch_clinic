@@ -125,7 +125,8 @@ export default function PatientBulk() {
     return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc); };
   }, [colsOpen]);
   const dq = useDebounced(q);
-  const list = useAsync(() => api('/patients', { query: { q: dq, page, limit: 50 } }), [dq, page]);
+  const [sort, setSort] = useState('code');       // Patient ID ascending; click the heading for descending
+  const list = useAsync(() => api('/patients', { query: { q: dq, page, limit: 50, sort } }), [dq, page, sort]);
   const changedCount = Object.keys(edits).length;
 
   const valueOf = (p, field, kind) => (edits[p.id] && field in edits[p.id] ? edits[p.id][field] : asText(p[field], kind));
@@ -354,7 +355,13 @@ export default function PatientBulk() {
                   <tr>
                     {cols.visible.map((f) => (
                       <th key={f[0]} style={{ textAlign: cols.alignOf(f) }}>
-                        {t(f[1])}
+                        {f[0] === FIXED ? (
+                          <button type="button" className="th-sort" title={t('pbulk.sortHint')}
+                            onClick={() => { setSort((o) => (o === 'code' ? 'code_desc' : 'code')); setPage(1); }}>
+                            {t(f[1])} <span aria-hidden="true">{sort === 'code' ? '▲' : '▼'}</span>
+                            <span className="sr-only">{sort === 'code' ? t('pbulk.sortAsc') : t('pbulk.sortDesc')}</span>
+                          </button>
+                        ) : t(f[1])}
                         <span className="col-resize" title={t('ips.dragWiden')} aria-hidden="true"
                           onPointerDown={(e) => cols.startResize(e, f)} onDoubleClick={() => cols.resetWidth(f[0])} />
                       </th>
