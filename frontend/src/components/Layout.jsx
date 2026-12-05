@@ -52,9 +52,11 @@ function useMenu(path) {
   const branchReady = !!auth.activeClinic;
 
   // a sub-menu keeps only the pages this user may open, and is dropped when none are left
+  // superAdmin: true – shown to Super Admin only (bulk patient tools)
+  const may = (i) => auth.can(i.perm) && (!i.superAdmin || auth.user?.role === 'super_admin');
   const allowed = (items) => items
-    .map((i) => (i.children ? { ...i, children: i.children.filter((c) => auth.can(c.perm)) } : i))
-    .filter((i) => (i.children ? i.children.length : auth.can(i.perm)));
+    .map((i) => (i.children ? { ...i, children: i.children.filter(may) } : i))
+    .filter((i) => (i.children ? i.children.length : may(i)));
   const groups = MENU.map((g) => ({ ...g, items: allowed(g.items) }))
     .filter((g) => g.items.length && (g.scope === 'main' ? auth.isGlobal : true));
 

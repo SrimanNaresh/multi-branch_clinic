@@ -29,6 +29,7 @@ import PatientHistory from './pages/branch/PatientHistory.jsx';
 import ItemForm from './pages/branch/ItemForm.jsx';
 import ItemList from './pages/branch/ItemList.jsx';
 import ItemBulk from './pages/branch/ItemBulk.jsx';
+import PatientBulk from './pages/branch/PatientBulk.jsx';
 import SuppliersPage from './pages/branch/Suppliers.jsx';
 import Dispense from './pages/branch/Dispense.jsx';
 import SaleForm from './pages/branch/SaleForm.jsx';
@@ -68,6 +69,7 @@ const ROUTES = [
 
   { path: '/patients/new', perm: 'patient.create', el: PatientForm, branch: true },
   { path: '/patients', perm: 'patient.view', el: PatientList, branch: true },
+  { path: '/patients/bulk', perm: 'patient.edit', superAdmin: true, el: PatientBulk, branch: true },
   { path: '/patients/:id', perm: 'patient.view', el: PatientView, branch: true },
   { path: '/patients/:id/edit', perm: 'patient.edit', el: PatientForm, branch: true },
   { path: '/clinic/employees', perm: 'employee.view', el: EmployeeList, props: { scope: 'branch' }, branch: true },
@@ -153,7 +155,7 @@ function Router() {
   let page;
   if (!route) {
     page = <Empty>{t('common.pageNotFound')}</Empty>;
-  } else if (route.perm && ![].concat(route.perm).some((p) => auth.can(p))) {
+  } else if ((route.perm && ![].concat(route.perm).some((p) => auth.can(p))) || (route.superAdmin && auth.user?.role !== 'super_admin')) {
     page = <Empty>{t('common.noAccess')}</Empty>;
   } else if (route.branch && !auth.activeClinic) {
     page = <Empty>{t('nav.selectClinicFirst')}</Empty>;

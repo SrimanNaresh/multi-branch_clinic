@@ -498,6 +498,34 @@ html[lang='ta'] .nav-title { text-transform: none; letter-spacing: 0; font-size:
 .bulk-grid .table th:nth-child(2), .bulk-grid .table td:nth-child(2) { left: 84px; box-shadow: 2px 0 0 var(--line); }
 .bulk-grid tr.bulk-changed td:nth-child(-n+2) { background: #fffaf0; }
 .bulk-grid tr.bulk-error td:nth-child(-n+2) { background: #fdf1ee; }
+/* Registration → Patient Bulk Update: column widths come from the Columns layout (<col> px), inputs fill the cell;
+   only Patient ID (always first) stays in view while the grid scrolls sideways */
+.bulk-grid.patient-bulk .table { table-layout: fixed; min-width: 0; }
+.po-lines.bulk-grid.patient-bulk .table td input, .po-lines.bulk-grid.patient-bulk .table td select { width: 100%; }
+.po-lines.bulk-grid.patient-bulk .table td input.bulk-patient_code { font-weight: 600; }
+.bulk-grid.patient-bulk .table th { position: relative; white-space: normal; }
+.bulk-grid.patient-bulk .table td { overflow: hidden; }
+.bulk-grid.patient-bulk .table th:first-child, .bulk-grid.patient-bulk .table td:first-child { width: auto; min-width: 0; }
+.bulk-grid.patient-bulk .table th:nth-child(2), .bulk-grid.patient-bulk .table td:nth-child(2) { position: static; left: auto; box-shadow: none; }
+.bulk-grid.patient-bulk .table th:first-child { position: sticky; }
+.bulk-grid.patient-bulk .table th:first-child, .bulk-grid.patient-bulk .table td:first-child { box-shadow: 2px 0 0 var(--line); }
+.bulk-grid.patient-bulk .table th:nth-child(2) { background: var(--brand-50); }
+.bulk-grid.patient-bulk tr.bulk-changed td:nth-child(2) { background: transparent; }
+.bulk-grid.patient-bulk tr.bulk-error td:nth-child(2) { background: transparent; }
+.pbulk-cols-menu { width: min(460px, 92vw); }
+.pbulk-cols-list { display: flex; flex-direction: column; gap: 2px; max-height: 60vh; overflow-y: auto; }
+.pbulk-cols-row { display: grid; grid-template-columns: 1fr auto auto 56px; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 6px; }
+.pbulk-cols-row:hover { background: var(--brand-50); }
+.pbulk-cols-row.off .ips-cols-item { color: var(--muted); }
+.pbulk-cols-btns { display: inline-flex; gap: 2px; }
+.pbulk-cols-btns .icon-btn { width: 26px; height: 26px; min-height: 0; padding: 0; font-size: 14px; line-height: 1; }
+.pbulk-cols-btns .icon-btn.on { background: var(--brand); color: #fff; }
+.pbulk-cols-btns .icon-btn:disabled { opacity: .3; cursor: default; }
+.pbulk-cols-w { font-size: 12px; text-align: right; }
+.bulk-grid.patient-bulk .table thead th .col-resize { right: 0; }
+.po-lines.bulk-grid .table td input.bulk-cell-error { border-color: var(--danger, #c0392b); background: #fdecea; color: #a32a1c; }
+.pbulk-dupe-hint { margin: 4px 0 12px; font-size: 13px; }
+.pbulk-dupe-error { margin-top: 12px; }
 .bulk-grid tr.bulk-changed td { background: #fffaf0; }
 .po-lines.bulk-grid .table td .bulk-cell-changed { border-color: #d99a1e; background: #fdf0d9; font-weight: 600; }
 .bulk-grid tr.bulk-error td { background: #fdf1ee; }

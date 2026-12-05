@@ -6,7 +6,7 @@ import { badRequest, conflict, forbidden, notFound, oneOf, paging, pick, require
 import { isISODate } from '../../utils/dates.js';
 import { lockStock, r4 } from '../../utils/stock.js';
 import { ATTACH_SELECT, deleteAttachment, saveAttachment, sendAttachment } from '../../utils/attachments.js';
-import { checkPatientRows, MAX_PATIENT_IMPORT, PATIENT_IMPORT_ERRORS } from '../../../../shared/patientImport.js';
+import { BLOOD_GROUPS, checkPatientRows, MAX_PATIENT_IMPORT, PATIENT_IMPORT_ERRORS } from '../../../../shared/patientImport.js';
 
 const router = Router();
 router.use(clinicScope());   // every route below is scoped to req.clinicId
@@ -61,7 +61,8 @@ router.get('/', requirePermission('patient.view'), async (req, res) => {
   const w = where.join(' AND ');
   const [{ total }] = await query(`SELECT COUNT(*) AS total FROM patients p WHERE ${w}`, params);
   const rows = await query(
-    `SELECT p.id, p.patient_code, p.name, p.gender, p.age_years, p.dob, p.mobile, p.address, p.city, p.status, p.created_at,
+    `SELECT p.id, p.patient_code, p.name, p.gender, p.age_years, p.dob, p.mobile, p.alt_mobile, p.email, p.blood_group,
+            p.address, p.city, p.status, p.created_at,
             (SELECT COUNT(*) FROM patient_attachments a WHERE a.patient_id = p.id AND a.clinic_id = p.clinic_id) AS file_count
        FROM patients p WHERE ${w} ORDER BY p.id DESC ${pageSql}`,
     [...params, offset, limit],
@@ -74,6 +75,19 @@ router.get('/clinic-info', requirePermission('patient.view'), async (req, res) =
   const [clinic] = await query('SELECT name, address, city, phone FROM clinics WHERE id = ?', [req.clinicId]);
   if (!clinic) throw notFound('Clinic');
   res.json(clinic);
+});
+
+// GET /api/patients/by-code?code=CLA-0120 – the patient who has exactly this Patient ID in the clinic, or null
+// (Patient Bulk Update checks a typed Patient ID with it, before saving)
+router.get('/by-code', requirePermission('patient.view'), async (req, res) => {
+  const code = String(req.query.code || '').trim().toUpperCase();
+  if (!code) return res.json({ patient: null });
+  const [patient] = await query(
+    `SELECT id, patient_code, name, gender, age_years, dob, mobile, alt_mobile, email, blood_group, address, city, status, created_at
+       FROM patients WHERE clinic_id = ? AND patient_code = ?`,
+    [req.clinicId, code],
+  );
+  res.json({ patient: patient || null });
 });
 
 // GET /api/patients/export – every patient of the clinic with all registration fields (Patient List → Download)
@@ -158,6 +172,86 @@ router.post('/import', superAdminOnly, async (req, res) => {
     return { created: created.length, first: created[0] || null, last: created[created.length - 1] || null, skipped };
   });
   res.json(result);
+});
+
+// POST /api/patients/bulk { rows: [{ id, patient_code?, name?, gender?, age_years?, dob?, mobile?, alt_mobile?, email?,
+//   blood_group?, city?, address?, status? }] } – Registration → Patient Bulk Update (Super Admin only): only the fields
+// sent change. Every row is checked first; if any is wrong nothing is saved and the problems come back per patient.
+// A new Patient ID must be unique in the clinic; IDs may be swapped between patients in the same save.
+const BULK_FIELDS = ['patient_code', 'name', 'gender', 'age_years', 'dob', 'mobile', 'alt_mobile', 'email', 'blood_group', 'city', 'address', 'status'];
+const MAX_BULK = 500;
+router.post('/bulk', superAdminOnly, async (req, res) => {
+  const input = Array.isArray(req.body?.rows) ? req.body.rows : [];
+  if (!input.length) throw badRequest('Nothing to save', 'VALIDATION');
+  if (input.length > MAX_BULK) throw badRequest(`At most ${MAX_BULK} patients at a time`, 'VALIDATION');
+  const ids = input.map((r) => toId(r?.id, 'patient'));
+  if (new Set(ids).size !== ids.length) throw badRequest('A patient is listed twice', 'VALIDATION');
+  const found = await query(
+    `SELECT id, patient_code, name FROM patients WHERE clinic_id = ? AND id IN (${ids.map(() => '?').join(', ')})`,
+    [req.clinicId, ...ids],
+  );
+  const byId = new Map(found.map((p) => [p.id, p]));
+  const changes = [];
+  const errors = [];
+  for (const [n, r] of input.entries()) {
+    const p = byId.get(ids[n]);
+    if (!p) { errors.push({ id: ids[n], name: `#${ids[n]}`, message: 'Patient not found' }); continue; }
+    try {
+      const body = pick(r, BULK_FIELDS);
+      const { patient_code: rawCode, ...rest } = body;
+      const data = clean(rest);
+      if ('name' in data && !data.name) throw badRequest('Name is required', 'VALIDATION');
+      if ('mobile' in data && !data.mobile) throw badRequest('Mobile is required', 'VALIDATION');
+      if ('blood_group' in data && data.blood_group && !BLOOD_GROUPS.includes(data.blood_group)) throw badRequest('Invalid blood group', 'VALIDATION');
+      if ('patient_code' in body) {
+        const code = String(rawCode || '').toUpperCase();
+        if (!code) throw badRequest('Patient ID is required', 'VALIDATION');
+        if (!/^[A-Z0-9][A-Z0-9-]{0,19}$/.test(code)) throw badRequest('Patient ID: letters, digits and - only (max 20)', 'VALIDATION');
+        if (code !== p.patient_code) data.patient_code = code;
+      }
+      if (Object.keys(data).length) changes.push({ id: p.id, name: p.name, oldCode: p.patient_code, data });
+    } catch (e) {
+      errors.push({ id: p.id, name: p.name, message: e.message });
+    }
+  }
+
+  // Patient IDs: the final ID of every patient in the clinic must stay unique
+  const codeChanges = changes.filter((c) => c.data.patient_code);
+  if (codeChanges.length) {
+    const movedAway = new Set(codeChanges.map((c) => c.oldCode));   // IDs freed by this save
+    const seen = new Map();
+    for (const c of codeChanges) {
+      const code = c.data.patient_code;
+      if (seen.has(code)) { errors.push({ id: c.id, name: c.name, message: `Patient ID ${code} is also given to ${seen.get(code)}` }); continue; }
+      seen.set(code, c.name);
+    }
+    const taken = await query(
+      `SELECT id, patient_code, name FROM patients WHERE clinic_id = ? AND patient_code IN (${[...seen.keys()].map(() => '?').join(', ')})`,
+      [req.clinicId, ...seen.keys()],
+    );
+    for (const t of taken) {
+      if (movedAway.has(t.patient_code)) continue;   // its owner gets a new ID in this same save
+      const c = codeChanges.find((x) => x.data.patient_code === t.patient_code && x.id !== t.id);
+      if (c) errors.push({ id: c.id, name: c.name, message: `Patient ID ${t.patient_code} is already used by ${t.name}` });
+    }
+  }
+
+  if (errors.length) {
+    const err = badRequest(`${errors.length} patient(s) need fixing – nothing was saved`, 'BULK_INVALID');
+    err.details = errors;
+    throw err;
+  }
+  await tx(async (q) => {
+    // New IDs go in two steps so swaps (CLA-0001 ⇄ CLA-0002) never hit the unique (clinic, Patient ID) rule
+    for (const c of codeChanges) {
+      await q('UPDATE patients SET patient_code = ? WHERE id = ? AND clinic_id = ?', [`~TMP-${c.id}`.slice(0, 20), c.id, req.clinicId]);
+    }
+    for (const c of changes) {
+      const { sql, params } = setClause(c.data);
+      await q(`UPDATE patients SET ${sql}, updated_at = NOW() WHERE id = ? AND clinic_id = ?`, [...params, c.id, req.clinicId]);
+    }
+  });
+  res.json({ updated: changes.length });
 });
 
 /* ---------- Patient files: every report / scan of the patient (Patient List → Files, Patient History) ---------- */

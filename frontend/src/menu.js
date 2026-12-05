@@ -26,6 +26,7 @@ export const MENU = [
     items: [
       { path: '/patients/new', label: 'menu.patientRegistration', perm: 'patient.create', icon: 'userPlus' },
       { path: '/patients', label: 'menu.patientList', perm: 'patient.view', icon: 'list' },
+      { path: '/patients/bulk', label: 'menu.patientBulkUpdate', perm: 'patient.edit', superAdmin: true, icon: 'edit' },
       { path: '/clinic/employees/new', label: 'menu.employeeRegistration', perm: 'employee.create', icon: 'userPlus' },
       { path: '/clinic/employees', label: 'menu.employeeList', perm: 'employee.view', icon: 'users' },
     ],
