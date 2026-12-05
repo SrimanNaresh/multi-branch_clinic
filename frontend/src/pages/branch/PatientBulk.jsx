@@ -11,6 +11,7 @@ import { arrowMove } from '../../lib/tableKeys.js';
 import { fmtDate } from '../../lib/format.js';
 import { Button, Card, Empty, ErrorBox, Input, Loading, Modal, PageHeader, Pagination, SearchBox, Select, useAsync, useDebounced, useToast } from '../../components/ui.jsx';
 import Icon from '../../components/Icon.jsx';
+import Attachments from '../../components/Attachments.jsx';
 import { BLOOD_GROUPS } from '../../../../shared/patientImport.js';
 
 // [field, label key, input kind, normal width px, normal alignment]; Patient ID is always shown and always first
@@ -28,6 +29,7 @@ const FIELDS = [
   ['address', 'field.address', 'text', 220, 'left'],
   ['status', 'field.status', 'status', 110, 'left'],
   ['created_at', 'patients.registeredOn', 'readonly', 120, 'left'],
+  ['file_count', 'patients.files', 'files', 80, 'center'],   // folder icon: upload / view the patient's reports
 ];
 const FIXED = 'patient_code';
 const CODE_RE = /^[A-Z0-9][A-Z0-9-]{0,19}$/;   // same rule as the server
@@ -107,7 +109,8 @@ export default function PatientBulk() {
   const [saving, setSaving] = useState(false);
   // Patient ID checks, done when the user leaves the cell: { patientId: { message, patient? } }; a row here blocks Save
   const [codeErrors, setCodeErrors] = useState({});
-  const [dupe, setDupe] = useState(null);         // { row, code, patient } – the pop-up for an ID another patient has
+  const [dupe, setDupe] = useState(null);
+  const [files, setFiles] = useState(null);       // patient whose Files pop-up is open         // { row, code, patient } – the pop-up for an ID another patient has
   const editsRef = useRef(edits);
   editsRef.current = edits;
   const cols = useColumnLayout();
@@ -210,6 +213,15 @@ export default function PatientBulk() {
 
   function cell(p, f, label, kind, align) {
     if (kind === 'readonly') return <span className="muted">{fmtDate(p[f])}</span>;
+    if (kind === 'files') {
+      return (
+        <button type="button" className="icon-btn files-btn" title={t('attach.patientTitle')}
+          aria-label={`${p.patient_code} – ${t('attach.patientTitle')}`} onClick={() => setFiles(p)}>
+          <Icon name="folder" size={18} />
+          {p.file_count > 0 && <span className="files-count">{p.file_count}</span>}
+        </button>
+      );
+    }
     const value = valueOf(p, f, kind);
     const changed = edits[p.id] && f in edits[p.id];
     const bad = kind === 'code' && codeErrors[p.id];
@@ -365,6 +377,11 @@ export default function PatientBulk() {
           </>
         ) : <Empty>{t('common.noRecords')}</Empty>)}
       </Card>
+      {files && (
+        <Modal title={`${t('attach.patientTitle')} – ${files.patient_code}`} onClose={() => { setFiles(null); list.reload(); }}>
+          <Attachments patient={{ id: files.id, name: files.name }} canEdit />
+        </Modal>
+      )}
       {dupe && (
         <DuplicateIdModal dupe={dupe} onClose={() => setDupe(null)}
           onUndo={() => {
