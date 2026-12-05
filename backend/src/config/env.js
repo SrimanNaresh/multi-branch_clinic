@@ -21,6 +21,11 @@ export const env = {
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '12h',
   tz: process.env.APP_TZ || 'Asia/Kolkata',
   tzOffsetMinutes: Number(process.env.TZ_OFFSET_MINUTES || 330),   // clinic time = UTC + 5:30
+  // Patient Bulk Update → Missing IDs: each clinic's Patient ID range (CLA:201-2173,CLB:1-500) and IDs not counted
+  patientIdRanges: Object.fromEntries((process.env.PATIENT_ID_RANGES || '').split(',')
+    .map((s) => /^\s*([A-Za-z0-9]+)\s*:\s*(\d+)\s*-\s*(\d+)\s*$/.exec(s))
+    .filter(Boolean).map((m) => [m[1].toUpperCase(), { from: Number(m[2]), to: Number(m[3]) }])),
+  patientIdIgnore: (process.env.PATIENT_ID_IGNORE || '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean),
 };
 
 if (process.env.NODE_ENV === 'production' && env.jwtSecret === 'dev-only-secret') {

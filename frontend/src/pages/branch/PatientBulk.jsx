@@ -128,6 +128,49 @@ export default function PatientBulk() {
   const [sort, setSort] = useState('code');       // Patient ID ascending; click the heading for descending
   const list = useAsync(() => api('/patients', { query: { q: dq, page, limit: 50, sort } }), [dq, page, sort]);
   const changedCount = Object.keys(edits).length;
+  const [gaps, setGaps] = useState(null);          // GET /patients/code-gaps – missing numbers + patients with odd IDs
+  const [gapsOpen, setGapsOpen] = useState(false);
+  const [fillMode, setFillMode] = useState('gap'); // 'gap' = lowest missing number first, 'next' = after the range
+
+  async function loadGaps() {
+    try {
+      const g = await api('/patients/code-gaps');
+      setGaps(g);
+      return g;
+    } catch (err) {
+      toast(err.message, 'error');
+      return null;
+    }
+  }
+
+  /**
+   * Generate a free Patient ID (clinic format, e.g. CLA-0105) for each patient in `rows` and put it in the grid as
+   * a change (saved with Save changes). Numbers already typed for other rows of this save are skipped.
+   */
+  async function generateIds(rows) {
+    const g = gaps || await loadGaps();
+    if (!g) return;
+    const re = new RegExp(`^${g.prefix.replace(/[^A-Z0-9]/gi, '\\$&')}-(\\d{1,9})$`, 'i');
+    const taken = new Set();
+    for (const [id, f] of Object.entries(editsRef.current)) {
+      if (rows.some((r) => r.id === Number(id))) continue;
+      const m = re.exec(f.patient_code || '');
+      if (m) taken.add(Number(m[1]));
+    }
+    for (const n of g.held) taken.add(n);   // an inactive patient still has it
+    const missing = g.missing.filter((n) => !taken.has(n));
+    let next = g.next;
+    const pad = (n) => fmtCode(g, n);
+    for (const r of rows) {
+      let n;
+      if (fillMode === 'gap' && missing.length) n = missing.shift();
+      else { while (taken.has(next)) next += 1; n = next; next += 1; }
+      taken.add(n);
+      setValue(r, 'patient_code', 'code', pad(n));
+      setCodeError(r.id, null);
+    }
+    toast(t('pbulk.generated', { n: rows.length }));
+  }
 
   const valueOf = (p, field, kind) => (edits[p.id] && field in edits[p.id] ? edits[p.id][field] : asText(p[field], kind));
   function setValue(p, field, kind, raw) {
@@ -312,6 +355,9 @@ export default function PatientBulk() {
             {changedCount > 0 && (
               <Button size="sm" variant="ghost" onClick={discard} disabled={saving}>{t('bulk.discard')}</Button>
             )}
+            <Button size="sm" variant="ghost" onClick={() => { setGapsOpen(true); loadGaps(); }}>
+              <Icon name="search" size={15} /> {t('pbulk.missingIds')}
+            </Button>
             <Button size="sm" onClick={save} loading={saving} disabled={!changedCount || codeErrorList.length > 0}>
               <Icon name="check" size={15} /> {changedCount ? t('pbulk.saveN', { n: changedCount }) : t('bulk.save')}
             </Button>
@@ -321,12 +367,20 @@ export default function PatientBulk() {
         <div className="toolbar">
           <SearchBox value={q} onChange={(v) => { setQ(v); setPage(1); }} placeholder={t('patients.searchHint')} />
           {changedCount > 0 && <span className="bulk-pending">{t('pbulk.pending', { n: changedCount })}</span>}
+          {list.data && (
+            <span className="pbulk-top-pager">
+              <Pagination page={list.data.page} limit={list.data.limit} total={list.data.total} onPage={setPage} />
+            </span>
+          )}
         </div>
         {codeErrorList.length > 0 && (
           <div className="alert alert-error">
             {codeErrorList.map(([id, e]) => (
               <div key={id}>
                 <b>{originals[id] ? `${originals[id].patient_code} – ${originals[id].name}` : `#${id}`}</b>: {e.message}{' '}
+                {originals[id] && (
+                  <Button size="sm" variant="ghost" onClick={() => generateIds([originals[id]])}>{t('pbulk.generateId')}</Button>
+                )}
                 {e.patient && (
                   <Button size="sm" variant="ghost" onClick={() => setDupe({ row: originals[id], code: e.code, patient: e.patient })}>
                     {t('pbulk.showPatient')}
@@ -388,6 +442,10 @@ export default function PatientBulk() {
         <Modal title={`${t('attach.patientTitle')} – ${files.patient_code}`} onClose={() => { setFiles(null); list.reload(); }}>
           <Attachments patient={{ id: files.id, name: files.name }} canEdit />
         </Modal>
+      )}
+      {gapsOpen && (
+        <MissingIdsModal gaps={gaps} edits={edits} fillMode={fillMode} onFillMode={setFillMode}
+          onRefresh={loadGaps} onGenerate={generateIds} onClose={() => setGapsOpen(false)} />
       )}
       {dupe && (
         <DuplicateIdModal dupe={dupe} onClose={() => setDupe(null)}
@@ -464,6 +522,109 @@ function DuplicateIdModal({ dupe, onClose, onUndo, onUpdated }) {
         <Input label={t('patients.registeredOn')} value={fmtDate(patient.created_at)} readOnly disabled />
       </div>
       {error && <div className="alert alert-error pbulk-dupe-error">{error}</div>}
+    </Modal>
+  );
+}
+
+// a Patient ID number in the clinic's style (CLA-230, or CLA-0230 when the clinic's IDs have leading zeros)
+const fmtCode = (g, n) => `${g.prefix}-${String(n).padStart(g.pad || 0, '0')}`;
+
+// "1, 2, 3, 7, 9, 10" → [[1, 3], [7, 7], [9, 10]]
+function toRanges(nums) {
+  const out = [];
+  for (const n of nums) {
+    const last = out[out.length - 1];
+    if (last && n === last[1] + 1) last[1] = n; else out.push([n, n]);
+  }
+  return out;
+}
+
+// Missing IDs pop-up, for the clinic's Patient ID range (set on the server, e.g. CLA-201 … CLA-2173) and Active
+// patients only: the numbers no active patient has, and the active patients whose ID is outside the range or not in
+// the clinic format – Generate ID puts a free ID in the grid for them (kept only when Save changes is pressed).
+function MissingIdsModal({ gaps, edits, fillMode, onFillMode, onRefresh, onGenerate, onClose }) {
+  const { t } = useT();
+  const fix = gaps ? [
+    ...gaps.outside.map((p) => ({ ...p, why: t('pbulk.whyOutside') })),
+    ...gaps.odd.map((p) => ({ ...p, why: t('pbulk.whyFormat') })),
+  ] : [];
+  const pending = fix.filter((p) => !edits[p.id]?.patient_code);
+  const held = new Set(gaps?.held || []);
+  const ranges = gaps ? toRanges(gaps.missing) : [];
+
+  return (
+    <Modal wide title={t('pbulk.missingTitle')} onClose={onClose}
+      footer={(
+        <>
+          <Button variant="ghost" onClick={onRefresh}>{t('pbulk.recheck')}</Button>
+          <Button onClick={onClose}>{t('common.close')}</Button>
+        </>
+      )}>
+      {!gaps ? <Loading /> : (
+        <>
+          <div className="pbulk-gap-summary">
+            <span>{t('pbulk.rangeShown')}: <b>{fmtCode(gaps, gaps.from)} – {fmtCode(gaps, gaps.to)}</b></span>
+            <span>{t('pbulk.lastId')}: <b>{gaps.last || '—'}</b></span>
+            <span>{t('pbulk.missingCount')}: <b>{gaps.missingCount}</b></span>
+            <span>{t('pbulk.fixCount')}: <b>{fix.length}</b></span>
+          </div>
+          <p className="muted pbulk-dupe-hint">
+            {t('pbulk.activeOnly')}
+            {gaps.ignored.length > 0 && <> {t('pbulk.notCounted', { codes: gaps.ignored.join(', ') })}</>}
+          </p>
+          <h4 className="pbulk-gap-h">{t('pbulk.missingNumbers')}</h4>
+          {ranges.length ? (
+            <div className="pbulk-gap-chips">
+              {ranges.map(([a, b]) => (
+                <span key={a} className="pbulk-gap-chip">
+                  {a === b ? fmtCode(gaps, a) : `${fmtCode(gaps, a)} – ${fmtCode(gaps, b)}`}{b > a && <small> ({b - a + 1})</small>}
+                </span>
+              ))}
+              {gaps.missingCount > gaps.missing.length && <span className="muted">{t('pbulk.moreMissing', { n: gaps.missingCount - gaps.missing.length })}</span>}
+            </div>
+          ) : <p className="muted">{t('pbulk.noMissing')}</p>}
+          {held.size > 0 && (
+            <p className="muted pbulk-dupe-hint">{t('pbulk.heldInactive', { n: held.size, codes: [...held].slice(0, 10).map((n) => fmtCode(gaps, n)).join(', ') + (held.size > 10 ? ' …' : '') })}</p>
+          )}
+
+          <h4 className="pbulk-gap-h">{t('pbulk.generateTitle')}</h4>
+          <div className="pbulk-gap-mode" role="radiogroup">
+            <label><input type="radio" checked={fillMode === 'gap'} onChange={() => onFillMode('gap')} /> {t('pbulk.modeGap')}</label>
+            <label><input type="radio" checked={fillMode === 'next'} onChange={() => onFillMode('next')} /> {t('pbulk.modeNext', { code: fmtCode(gaps, gaps.next) })}</label>
+          </div>
+          <p className="muted pbulk-dupe-hint">{t('pbulk.generateHint')}</p>
+          {fix.length ? (
+            <>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr><th>{t('pbulk.currentId')}</th><th>{t('field.name')}</th><th>{t('field.mobile')}</th><th>{t('pbulk.why')}</th><th>{t('pbulk.newId')}</th><th /></tr>
+                  </thead>
+                  <tbody>
+                    {fix.map((p) => (
+                      <tr key={p.id}>
+                        <td><code>{p.patient_code || '—'}</code></td>
+                        <td>{p.name}</td>
+                        <td>{p.mobile}</td>
+                        <td className="muted">{p.why}</td>
+                        <td>{edits[p.id]?.patient_code ? <b className="pbulk-gap-new">{edits[p.id].patient_code}</b> : <span className="muted">—</span>}</td>
+                        <td style={{ textAlign: 'right' }}>
+                          <Button size="sm" variant="ghost" onClick={() => onGenerate([p])}>{t('pbulk.generateId')}</Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {pending.length > 0 && (
+                <div className="pbulk-gap-all">
+                  <Button size="sm" onClick={() => onGenerate(pending)}>{t('pbulk.generateAll', { n: pending.length })}</Button>
+                </div>
+              )}
+            </>
+          ) : <p className="muted">{t('pbulk.noOdd')}</p>}
+        </>
+      )}
     </Modal>
   );
 }

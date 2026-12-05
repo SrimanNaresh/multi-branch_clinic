@@ -1,5 +1,6 @@
 import { Router } from '../../lib/mini-express.js';
 import { query, tx, insertRow, pageSql } from '../../config/db.js';
+import { env } from '../../config/env.js';
 import { clinicScope, requirePermission } from '../../middleware/access.js';
 import { formatPatientCode } from '../../utils/codes.js';
 import { badRequest, conflict, forbidden, notFound, oneOf, paging, pick, requireFields, setClause, toId, like } from '../../utils/http.js';
@@ -94,6 +95,71 @@ router.get('/by-code', requirePermission('patient.view'), async (req, res) => {
     [req.clinicId, code],
   );
   res.json({ patient: patient || null });
+});
+
+// GET /api/patients/code-gaps – Patient Bulk Update → Missing IDs, for the clinic's Patient ID range (PATIENT_ID_RANGES
+// in .env, e.g. CLA:201-2173; without one 1 … the last ID), counting only Active patients and leaving out the IDs in
+// PATIENT_ID_IGNORE (e.g. the default patient CLA-101):
+// - missing: numbers in the range no active patient has,
+// - outside / odd: active patients whose ID is outside the range / not in the clinic format (a new ID can be generated),
+// - held: numbers in the range that an inactive patient still has (missing here, but a new ID cannot use them).
+const MAX_GAPS = 5000;
+router.get('/code-gaps', superAdminOnly, async (req, res) => {
+  const [clinic] = await query('SELECT code FROM clinics WHERE id = ?', [req.clinicId]);
+  if (!clinic) throw notFound('Clinic');
+  const prefix = clinic.code;
+  const ignore = new Set(env.patientIdIgnore);
+  const rows = (await query(
+    `SELECT id, patient_code, name, mobile, status FROM patients WHERE clinic_id = ?`,
+    [req.clinicId],
+  )).filter((r) => !ignore.has(String(r.patient_code || '').toUpperCase()));
+  const re = new RegExp(`^${prefix.replace(/[^A-Z0-9]/gi, '\\$&')}-(\\d{1,9})$`, 'i');
+  const active = new Set();                  // numbers active patients have
+  const any = new Set();                     // numbers any patient has (a new ID must not reuse them)
+  const inFormat = [];
+  const odd = [];
+  let max = 0;
+  let padded = 0;                            // IDs below 1000 written CLA-0230 (leading zeros) …
+  let plain = 0;                             // … or CLA-230 – new IDs follow what most of them use
+  for (const r of rows) {
+    const isActive = r.status === 'active';
+    const m = re.exec(r.patient_code || '');
+    if (m) {
+      const n = Number(m[1]);
+      if (n > 0 && n < 1000) { if (m[1][0] === '0') padded += 1; else plain += 1; }
+      any.add(n);
+      if (!isActive) continue;
+      active.add(n);
+      inFormat.push({ ...r, n });
+      if (n > max) max = n;
+    } else if (isActive) {
+      odd.push(r);
+    }
+  }
+  const zeros = padded > plain;
+  const range = env.patientIdRanges[prefix.toUpperCase()];
+  const from = range ? range.from : 1;
+  const to = range ? range.to : max;
+  const missing = [];
+  const held = [];
+  let missingCount = 0;
+  let lastInRange = 0;
+  for (let n = from; n <= to; n += 1) {
+    if (active.has(n)) { lastInRange = n; continue; }
+    missingCount += 1;
+    if (any.has(n)) held.push(n);
+    if (missing.length < MAX_GAPS) missing.push(n);
+  }
+  let next = to + 1;                         // first free number after the range
+  while (any.has(next)) next += 1;
+  const outside = inFormat.filter((r) => r.n < from || r.n > to).sort((x, y) => x.n - y.n)
+    .map(({ n, status, ...r }) => r);
+  odd.sort((x, y) => String(x.patient_code).localeCompare(String(y.patient_code), undefined, { numeric: true }));
+  res.json({
+    prefix, pad: zeros ? 4 : 0, from, to, next, ignored: [...ignore],
+    last: lastInRange ? (zeros ? formatPatientCode(prefix, lastInRange) : `${prefix}-${lastInRange}`) : null,
+    missing, missingCount, held, outside, odd: odd.map(({ status, ...r }) => r),
+  });
 });
 
 // GET /api/patients/export – every patient of the clinic with all registration fields (Patient List → Download)

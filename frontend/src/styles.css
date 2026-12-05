@@ -1457,3 +1457,17 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .scan-table-wrap::-webkit-scrollbar-thumb, .scan-view::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 99px; border: 3px solid var(--surface-2); }
 .scan-table-wrap::-webkit-scrollbar-thumb:hover, .scan-view::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 .scan-table-wrap::-webkit-scrollbar-corner, .scan-view::-webkit-scrollbar-corner { background: var(--surface-2); }
+
+/* Patient Bulk Update – pager above the grid too, Missing IDs pop-up */
+.pbulk-top-pager { margin-left: auto; }
+.pbulk-top-pager .pagination { margin-top: 0; }
+.pbulk-gap-summary { display: flex; flex-wrap: wrap; gap: 18px; font-size: 14px; margin-bottom: 8px; }
+.pbulk-gap-h { margin: 14px 0 6px; font-size: 14px; }
+.pbulk-gap-chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 160px; overflow: auto; }
+.pbulk-gap-chip { background: #fff4e0; border: 1px solid #f0c987; color: #7a4b00; border-radius: 6px; padding: 2px 8px; font-size: 13px; font-weight: 600; }
+.pbulk-gap-chip small { font-weight: 400; }
+.pbulk-gap-mode { display: flex; flex-wrap: wrap; gap: 18px; font-size: 14px; }
+.pbulk-gap-mode label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.pbulk-gap-new { color: #0a7a3d; }
+.pbulk-gap-all { display: flex; justify-content: flex-end; margin-top: 8px; }
+.pbulk-gap-mode input[type="radio"] { width: auto; margin: 0; }
