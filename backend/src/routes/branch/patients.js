@@ -326,6 +326,37 @@ router.post('/bulk', superAdminOnly, async (req, res) => {
   res.json({ updated: changes.length });
 });
 
+// POST /api/patients/with-id { patient_code, name, mobile, ... , force? } – Patient Bulk Update → Missing IDs (Super
+// Admin only): register a new patient with a chosen Patient ID (a missing number). The ID must be free in the clinic;
+// a same name + mobile match needs force: true, as in normal registration.
+router.post('/with-id', superAdminOnly, async (req, res) => {
+  const code = String(req.body?.patient_code || '').trim().toUpperCase();
+  if (!code) throw badRequest('Patient ID is required', 'VALIDATION');
+  if (!/^[A-Z0-9][A-Z0-9-]{0,19}$/.test(code)) throw badRequest('Patient ID: letters, digits and - only (max 20)', 'VALIDATION');
+  const data = clean(req.body);
+  requireFields(data, ['name', 'mobile']);
+  if (data.blood_group && !BLOOD_GROUPS.includes(data.blood_group)) throw badRequest('Invalid blood group', 'VALIDATION');
+
+  if (!req.body.force) {
+    const dupes = await query(
+      'SELECT TOP 5 id, patient_code, name, mobile FROM patients WHERE clinic_id = ? AND mobile = ? AND name = ?',
+      [req.clinicId, data.mobile, data.name],
+    );
+    if (dupes.length) {
+      const err = conflict(`Patient already registered as ${dupes[0].patient_code}`, 'POSSIBLE_DUPLICATE');
+      err.details = dupes;
+      throw err;
+    }
+  }
+
+  const id = await tx(async (q) => {
+    const [taken] = await q('SELECT TOP 1 name FROM patients WITH (UPDLOCK, HOLDLOCK) WHERE clinic_id = ? AND patient_code = ?', [req.clinicId, code]);
+    if (taken) throw conflict(`Patient ID ${code} is already used by ${taken.name}`, 'CODE_USED');
+    return insertRow(q, 'patients', { ...data, clinic_id: req.clinicId, patient_code: code, created_by: req.user.id });
+  });
+  res.status(201).json(await getPatient(req.clinicId, id));
+});
+
 /* ---------- Patient files: every report / scan of the patient (Patient List → Files, Patient History) ---------- */
 
 // GET /api/patients/:id/attachments – all files of the patient: added here and uploaded with any visit (no file contents)

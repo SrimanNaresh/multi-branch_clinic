@@ -131,6 +131,7 @@ export default function PatientBulk() {
   const [gaps, setGaps] = useState(null);          // GET /patients/code-gaps – missing numbers + patients with odd IDs
   const [gapsOpen, setGapsOpen] = useState(false);
   const [fillMode, setFillMode] = useState('gap'); // 'gap' = lowest missing number first, 'next' = after the range
+  const [newPatient, setNewPatient] = useState(null); // { code, range } – a missing ID clicked: register a patient with it
 
   async function loadGaps() {
     try {
@@ -445,7 +446,12 @@ export default function PatientBulk() {
       )}
       {gapsOpen && (
         <MissingIdsModal gaps={gaps} edits={edits} fillMode={fillMode} onFillMode={setFillMode}
-          onRefresh={loadGaps} onGenerate={generateIds} onClose={() => setGapsOpen(false)} />
+          onRefresh={loadGaps} onGenerate={generateIds} onPick={(code, range) => setNewPatient({ code, range })}
+          onClose={() => setGapsOpen(false)} />
+      )}
+      {newPatient && (
+        <NewWithIdModal code={newPatient.code} range={newPatient.range} onClose={() => setNewPatient(null)}
+          onCreated={() => { setNewPatient(null); loadGaps(); list.reload(); }} />
       )}
       {dupe && (
         <DuplicateIdModal dupe={dupe} onClose={() => setDupe(null)}
@@ -526,6 +532,67 @@ function DuplicateIdModal({ dupe, onClose, onUndo, onUpdated }) {
   );
 }
 
+// Missing IDs → click a number: register a new patient with that Patient ID (saved at once). For a range chip the
+// first number is filled in; the ID can be changed to any other free number.
+const NEW_FIELDS = ['patient_code', 'name', 'gender', 'age_years', 'dob', 'mobile', 'alt_mobile', 'email', 'blood_group', 'city', 'address'];
+function NewWithIdModal({ code, range, onClose, onCreated }) {
+  const { t } = useT();
+  const toast = useToast();
+  const [v, setV] = useState(() => ({ ...Object.fromEntries(NEW_FIELDS.map((f) => [f, ''])), patient_code: code }));
+  const [error, setError] = useState(null);
+  const [dupes, setDupes] = useState(null);   // same name + mobile already registered → Register anyway
+  const [saving, setSaving] = useState(false);
+  const bind = (f, upper) => ({
+    value: v[f],
+    onChange: (e) => { const val = upper ? e.target.value.toUpperCase() : e.target.value; setV((o) => ({ ...o, [f]: val })); setError(null); setDupes(null); },
+  });
+
+  async function create(force) {
+    if (!CODE_RE.test(v.patient_code)) { setError(t('pbulk.codeFormat')); return; }
+    if (!v.name.trim() || !v.mobile.trim()) { setError(t('pbulk.nameMobileRequired')); return; }
+    setSaving(true);
+    try {
+      const body = Object.fromEntries(Object.entries(v).filter(([, val]) => String(val).trim() !== '').map(([k, val]) => [k, String(val).trim()]));
+      const p = await api('/patients/with-id', { method: 'POST', body: { ...body, ...(force ? { force: true } : {}) } });
+      toast(t('pbulk.newCreated', { code: p.patient_code, name: p.name }));
+      onCreated(p);
+    } catch (err) {
+      if (err.code === 'POSSIBLE_DUPLICATE') setDupes(err.details || []);
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal wide title={t('pbulk.newTitle', { code: v.patient_code || code })} onClose={onClose}
+      footer={(
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>{t('common.cancel')}</Button>
+          {dupes && <Button variant="ghost" onClick={() => create(true)} loading={saving}>{t('pbulk.registerAnyway')}</Button>}
+          <Button onClick={() => create(false)} loading={saving}><Icon name="check" size={15} /> {t('pbulk.newSave')}</Button>
+        </>
+      )}>
+      <p className="muted pbulk-dupe-hint">{range ? t('pbulk.newRangeHint', { range }) : t('pbulk.newHint')}</p>
+      <form className="form-grid cols-4" onSubmit={(e) => { e.preventDefault(); create(false); }}>
+        <Input label={t('field.patientId')} required maxLength={20} {...bind('patient_code', true)} />
+        <Input label={t('field.name')} required autoFocus {...bind('name')} />
+        <Select label={t('field.gender')} placeholder="—" options={['M', 'F', 'O'].map((g) => ({ value: g, label: t(`gender.${g}`) }))} {...bind('gender')} />
+        <Input label={t('field.age')} type="number" min="0" max="130" {...bind('age_years')} />
+        <Input label={t('field.dob')} type="date" {...bind('dob')} />
+        <Input label={t('field.mobile')} required {...bind('mobile')} />
+        <Input label={t('field.altMobile')} {...bind('alt_mobile')} />
+        <Input label={t('field.email')} type="email" {...bind('email')} />
+        <Select label={t('field.bloodGroup')} placeholder="—" options={BLOOD_GROUPS.map((b) => ({ value: b, label: b }))} {...bind('blood_group')} />
+        <Input label={t('field.city')} {...bind('city')} />
+        <Input label={t('field.address')} {...bind('address')} />
+        <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
+      </form>
+      {error && <div className="alert alert-error pbulk-dupe-error">{error}</div>}
+    </Modal>
+  );
+}
+
 // a Patient ID number in the clinic's style (CLA-230, or CLA-0230 when the clinic's IDs have leading zeros)
 const fmtCode = (g, n) => `${g.prefix}-${String(n).padStart(g.pad || 0, '0')}`;
 
@@ -542,7 +609,7 @@ function toRanges(nums) {
 // Missing IDs pop-up, for the clinic's Patient ID range (set on the server, e.g. CLA-201 … CLA-2173) and Active
 // patients only: the numbers no active patient has, and the active patients whose ID is outside the range or not in
 // the clinic format – Generate ID puts a free ID in the grid for them (kept only when Save changes is pressed).
-function MissingIdsModal({ gaps, edits, fillMode, onFillMode, onRefresh, onGenerate, onClose }) {
+function MissingIdsModal({ gaps, edits, fillMode, onFillMode, onRefresh, onGenerate, onPick, onClose }) {
   const { t } = useT();
   const fix = gaps ? [
     ...gaps.outside.map((p) => ({ ...p, why: t('pbulk.whyOutside') })),
@@ -573,12 +640,14 @@ function MissingIdsModal({ gaps, edits, fillMode, onFillMode, onRefresh, onGener
             {gaps.ignored.length > 0 && <> {t('pbulk.notCounted', { codes: gaps.ignored.join(', ') })}</>}
           </p>
           <h4 className="pbulk-gap-h">{t('pbulk.missingNumbers')}</h4>
+          <p className="muted pbulk-dupe-hint">{t('pbulk.pickHint')}</p>
           {ranges.length ? (
             <div className="pbulk-gap-chips">
               {ranges.map(([a, b]) => (
-                <span key={a} className="pbulk-gap-chip">
+                <button key={a} type="button" className="pbulk-gap-chip" title={t('pbulk.newWithIdHint', { code: fmtCode(gaps, a) })}
+                  onClick={() => onPick(fmtCode(gaps, a), b > a ? `${fmtCode(gaps, a)} – ${fmtCode(gaps, b)}` : null)}>
                   {a === b ? fmtCode(gaps, a) : `${fmtCode(gaps, a)} – ${fmtCode(gaps, b)}`}{b > a && <small> ({b - a + 1})</small>}
-                </span>
+                </button>
               ))}
               {gaps.missingCount > gaps.missing.length && <span className="muted">{t('pbulk.moreMissing', { n: gaps.missingCount - gaps.missing.length })}</span>}
             </div>

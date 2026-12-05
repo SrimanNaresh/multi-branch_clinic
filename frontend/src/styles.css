@@ -1466,6 +1466,8 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .pbulk-gap-chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 160px; overflow: auto; }
 .pbulk-gap-chip { background: #fff4e0; border: 1px solid #f0c987; color: #7a4b00; border-radius: 6px; padding: 2px 8px; font-size: 13px; font-weight: 600; }
 .pbulk-gap-chip small { font-weight: 400; }
+button.pbulk-gap-chip { font-family: inherit; cursor: pointer; }
+button.pbulk-gap-chip:hover, button.pbulk-gap-chip:focus-visible { background: #ffe2b0; border-color: #d99a2b; }
 .pbulk-gap-mode { display: flex; flex-wrap: wrap; gap: 18px; font-size: 14px; }
 .pbulk-gap-mode label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .pbulk-gap-new { color: #0a7a3d; }
