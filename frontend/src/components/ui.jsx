@@ -190,7 +190,7 @@ export function DataTable({ columns, rows, rowKey = 'id', onRowClick, rowClassNa
     <div className="table-wrap">
       <table className="table">
         <thead>
-          <tr>{columns.map((c) => <th key={c.key} className={c.className}>{c.label}</th>)}</tr>
+          <tr>{columns.map((c) => <th key={c.key} className={c.className}>{c.header ?? c.label}</th>)}</tr>
         </thead>
         <tbody>
           {rows.map((r) => (

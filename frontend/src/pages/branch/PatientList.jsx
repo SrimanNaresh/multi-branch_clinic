@@ -18,7 +18,8 @@ export default function PatientList({ query }) {
   const [files, setFiles] = useState(null);   // patient whose Files pop-up is open
   const canUpload = auth.can('patient.edit') || auth.can('vitals.record') || auth.can('bill.create');
   const dq = useDebounced(q);
-  const list = useAsync(() => api('/patients', { query: { q: dq, page } }), [dq, page]);
+  const [sort, setSort] = useState('code');       // Patient ID ascending; click the heading for descending
+  const list = useAsync(() => api('/patients', { query: { q: dq, page, sort } }), [dq, page, sort]);
   const toast = useToast();
   const isSuperAdmin = auth.user?.role === 'super_admin';
 
@@ -41,7 +42,16 @@ export default function PatientList({ query }) {
   }
 
   const columns = [
-    { key: 'patient_code', label: t('field.patientId'), render: (r) => <b>{r.patient_code}</b> },
+    {
+      key: 'patient_code', label: t('field.patientId'), render: (r) => <b>{r.patient_code}</b>,
+      header: (
+        <button type="button" className="th-sort" title={t('pbulk.sortHint')}
+          onClick={() => { setSort((o) => (o === 'code' ? 'code_desc' : 'code')); setPage(1); }}>
+          {t('field.patientId')} <span aria-hidden="true">{sort === 'code' ? '▲' : '▼'}</span>
+          <span className="sr-only">{sort === 'code' ? t('pbulk.sortAsc') : t('pbulk.sortDesc')}</span>
+        </button>
+      ),
+    },
     { key: 'name', label: t('field.name') },
     { key: 'gender', label: t('field.genderAge'), render: (r) => `${genderLabel(r.gender, t)} / ${ageLabel(r)}` },
     { key: 'mobile', label: t('field.mobile') },
@@ -99,6 +109,11 @@ export default function PatientList({ query }) {
       <Card>
         <div className="toolbar">
           <SearchBox value={q} onChange={(v) => { setQ(v); setPage(1); }} placeholder={t('patients.searchHint')} autoFocus />
+          {list.data && list.data.total > list.data.limit && (
+            <div className="pbulk-top-pager">
+              <Pagination page={list.data.page} limit={list.data.limit} total={list.data.total} onPage={setPage} />
+            </div>
+          )}
         </div>
         {list.loading && !list.data ? <Loading /> : <ErrorBox error={list.error} onRetry={list.reload} />}
         {list.data && (
