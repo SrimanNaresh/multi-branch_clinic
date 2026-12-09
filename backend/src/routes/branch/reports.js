@@ -47,18 +47,18 @@ router.get('/vendor-payments', async (req, res) => {
   const rtDates = dateRange(req, 'r.return_date');
   const stockIn = await query(
     `SELECT si.supplier_id, COUNT(DISTINCT si.id) AS entries, SUM(a.taxable) AS taxable, SUM(a.gst) AS gst
-       ${STOCK_IN} WHERE si.clinic_id = ?${siDates.sql} GROUP BY si.supplier_id`,
+       ${STOCK_IN} WHERE si.clinic_id = ? AND si.is_deleted = 0${siDates.sql} GROUP BY si.supplier_id`,
     [req.clinicId, ...siDates.params],
   );
   const returned = await query(
     `SELECT r.supplier_id, COUNT(DISTINCT r.id) AS entries, SUM(a.taxable) AS taxable, SUM(a.gst) AS gst
-       ${RETURN} WHERE r.clinic_id = ?${rtDates.sql} GROUP BY r.supplier_id`,
+       ${RETURN} WHERE r.clinic_id = ? AND r.is_deleted = 0${rtDates.sql} GROUP BY r.supplier_id`,
     [req.clinicId, ...rtDates.params],
   );
   const vpDates = dateRange(req, 'vp.pay_date');
   const paid = await query(
     `SELECT vp.supplier_id, COUNT(*) AS entries, SUM(vp.amount) AS amount FROM vendor_payments vp
-      WHERE vp.clinic_id = ?${vpDates.sql} GROUP BY vp.supplier_id`,
+      WHERE vp.clinic_id = ? AND vp.is_deleted = 0${vpDates.sql} GROUP BY vp.supplier_id`,
     [req.clinicId, ...vpDates.params],
   );
   const ids = [...new Set([...stockIn, ...returned, ...paid].map((x) => x.supplier_id))];
@@ -101,7 +101,7 @@ router.get('/vendor-payments/:supplierId', async (req, res) => {
             STRING_AGG(l.item_name, ', ') WITHIN GROUP (ORDER BY l.id) AS item_names,
             SUM(a.taxable) AS taxable, SUM(a.gst) AS gst
        ${STOCK_IN} JOIN purchase_orders po ON po.id = si.po_id
-      WHERE si.clinic_id = ? AND si.supplier_id = ?${siDates.sql}
+      WHERE si.clinic_id = ? AND si.is_deleted = 0 AND si.supplier_id = ?${siDates.sql}
       GROUP BY si.id, si.si_no, si.si_date, po.po_no`,
     [req.clinicId, supplierId, ...siDates.params],
   );
@@ -110,7 +110,7 @@ router.get('/vendor-payments/:supplierId', async (req, res) => {
             STRING_AGG(ri.item_name, ', ') WITHIN GROUP (ORDER BY ri.id) AS item_names,
             SUM(a.taxable) AS taxable, SUM(a.gst) AS gst
        ${RETURN} JOIN stock_ins s2 ON s2.id = r.stock_in_id
-      WHERE r.clinic_id = ? AND r.supplier_id = ?${rtDates.sql}
+      WHERE r.clinic_id = ? AND r.is_deleted = 0 AND r.supplier_id = ?${rtDates.sql}
       GROUP BY r.id, r.return_no, r.return_date, s2.si_no`,
     [req.clinicId, supplierId, ...rtDates.params],
   );
@@ -119,7 +119,7 @@ router.get('/vendor-payments/:supplierId', async (req, res) => {
     `SELECT vp.id, vp.payment_no AS doc_no, vp.pay_date AS doc_date, si.si_no AS ref_no, vp.pay_mode, vp.reference_no,
             vp.amount AS total
        FROM vendor_payments vp JOIN stock_ins si ON si.id = vp.stock_in_id
-      WHERE vp.clinic_id = ? AND vp.supplier_id = ?${vpDates.sql}`,
+      WHERE vp.clinic_id = ? AND vp.is_deleted = 0 AND vp.supplier_id = ?${vpDates.sql}`,
     [req.clinicId, supplierId, ...vpDates.params],
   );
   const rows = [

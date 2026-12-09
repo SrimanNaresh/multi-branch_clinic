@@ -30,7 +30,7 @@ async function itemStock(q, clinicId, itemId, exceptId = 0) {
   const batches = await q(
     `SELECT l.id AS stock_in_item_id, l.batch_no, l.exp_date, l.rate, l.mrp, si.si_no, ${batchLeftSql('l')} AS left_qty
        FROM stock_in_items l JOIN stock_ins si ON si.id = l.stock_in_id
-      WHERE l.item_id = ? AND l.clinic_id = ?
+      WHERE l.item_id = ? AND l.clinic_id = ? AND si.is_deleted = 0
       ORDER BY CASE WHEN l.exp_date IS NULL THEN 1 ELSE 0 END, l.exp_date, l.id`,
     [0, 0, exceptId, itemId, clinicId],
   );
@@ -81,7 +81,9 @@ async function clean(q, body, clinicId, exceptId = 0) {
 }
 
 /** Saves the lines: stock moves by (new − old) In − Out per item; items and batches never go below zero. */
-async function applyLines(q, clinicId, userId, id, no, oldLines, lines) {
+// lines = null (delete): only undo the stock of oldLines; the saved lines are kept
+async function applyLines(q, clinicId, userId, id, no, oldLines, newLines) {
+  const lines = newLines || [];
   const change = new Map();
   for (const l of oldLines) change.set(l.item_id, (change.get(l.item_id) || 0) - Number(l.in_qty) + Number(l.out_qty));
   for (const l of lines) change.set(l.item_id, (change.get(l.item_id) || 0) + l.in_qty - l.out_qty);
@@ -89,13 +91,15 @@ async function applyLines(q, clinicId, userId, id, no, oldLines, lines) {
     reason: 'adjustment', ref_type: 'stock_adjustment', ref_id: id,
     note: !oldLines.length ? `Adjustment ${no}` : lines.length ? `Adjustment ${no} changed` : `Adjustment ${no} deleted`,
   });
-  await q('DELETE FROM stock_adjustment_items WHERE adjustment_id = ? AND clinic_id = ?', [id, clinicId]);
-  for (const l of lines) await insertRow(q, 'stock_adjustment_items', { clinic_id: clinicId, adjustment_id: id, ...l });
+  if (newLines) {
+    await q('DELETE FROM stock_adjustment_items WHERE adjustment_id = ? AND clinic_id = ?', [id, clinicId]);
+    for (const l of lines) await insertRow(q, 'stock_adjustment_items', { clinic_id: clinicId, adjustment_id: id, ...l });
+  }
   await assertBatchesNotNegative(q, clinicId, [...oldLines, ...lines].map((l) => l.stock_in_item_id));
 }
 
 async function loadAdjustment(clinicId, id) {
-  const [adj] = await query('SELECT * FROM stock_adjustments WHERE id = ? AND clinic_id = ?', [id, clinicId]);
+  const [adj] = await query('SELECT * FROM stock_adjustments WHERE id = ? AND clinic_id = ? AND is_deleted = 0', [id, clinicId]);
   if (!adj) throw notFound('Adjustment');
   adj.lines = await query('SELECT * FROM stock_adjustment_items WHERE adjustment_id = ? ORDER BY id', [id]);
   return adj;
@@ -112,7 +116,7 @@ router.get('/item/:itemId', async (req, res) => {
 // GET /api/stock-adjustments?q=&page= – newest first
 router.get('/', async (req, res) => {
   const { limit, offset, page } = paging(req.query, { maxLimit: 100 });
-  const where = ['a.clinic_id = ?'];
+  const where = ['a.clinic_id = ?', 'a.is_deleted = 0'];
   const params = [req.clinicId];
   if (req.query.q) {
     where.push(`(a.adj_no LIKE ? OR a.remarks LIKE ?
@@ -154,7 +158,7 @@ router.put('/:id', async (req, res) => {
   const id = toId(req.params.id);
   await tx(async (q) => {
     await lockStock(q, req.clinicId);
-    const [adj] = await q('SELECT adj_no FROM stock_adjustments WITH (UPDLOCK) WHERE id = ? AND clinic_id = ?', [id, req.clinicId]);
+    const [adj] = await q('SELECT adj_no FROM stock_adjustments WITH (UPDLOCK) WHERE id = ? AND clinic_id = ? AND is_deleted = 0', [id, req.clinicId]);
     if (!adj) throw notFound('Adjustment');
     const { head, lines } = await clean(q, req.body, req.clinicId, id);
     const old = await q('SELECT item_id, stock_in_item_id, in_qty, out_qty FROM stock_adjustment_items WHERE adjustment_id = ?', [id]);
@@ -165,17 +169,18 @@ router.put('/:id', async (req, res) => {
   res.json(await loadAdjustment(req.clinicId, id));
 });
 
-// DELETE /api/stock-adjustments/:id – Admin only; undoes its stock moves
+// DELETE /api/stock-adjustments/:id – Admin only; undoes its stock moves. The adjustment and its lines stay
+// in the database, marked deleted (who / when), and are left out everywhere.
 router.delete('/:id', async (req, res) => {
   if (!isAdmin(req.user)) throw forbidden('Only an Admin can delete an adjustment');
   const id = toId(req.params.id);
   await tx(async (q) => {
     await lockStock(q, req.clinicId);
-    const [adj] = await q('SELECT adj_no FROM stock_adjustments WITH (UPDLOCK) WHERE id = ? AND clinic_id = ?', [id, req.clinicId]);
+    const [adj] = await q('SELECT adj_no FROM stock_adjustments WITH (UPDLOCK) WHERE id = ? AND clinic_id = ? AND is_deleted = 0', [id, req.clinicId]);
     if (!adj) throw notFound('Adjustment');
     const old = await q('SELECT item_id, stock_in_item_id, in_qty, out_qty FROM stock_adjustment_items WHERE adjustment_id = ?', [id]);
-    await applyLines(q, req.clinicId, req.user.id, id, adj.adj_no, old, []);
-    await q('DELETE FROM stock_adjustments WHERE id = ?', [id]);
+    await q('UPDATE stock_adjustments SET is_deleted = 1, deleted_at = NOW(), deleted_by = ?, updated_at = NOW() WHERE id = ?', [req.user.id, id]);
+    await applyLines(q, req.clinicId, req.user.id, id, adj.adj_no, old, null);
   });
   res.json({ ok: true });
 });

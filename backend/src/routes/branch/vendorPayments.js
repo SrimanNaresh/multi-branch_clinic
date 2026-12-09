@@ -32,8 +32,8 @@ const INVOICES = `
     OUTER APPLY (SELECT SUM(ri.amount + ROUND(ri.amount * COALESCE(pl.gst_percent, 0) / 100, 2)) AS returned
                    FROM purchase_returns pr JOIN purchase_return_items ri ON ri.return_id = pr.id
                    JOIN stock_in_items l ON l.id = ri.stock_in_item_id LEFT JOIN purchase_order_items pl ON pl.id = l.po_item_id
-                  WHERE pr.stock_in_id = si.id) r
-    OUTER APPLY (SELECT SUM(vp.amount) AS paid FROM vendor_payments vp WHERE vp.stock_in_id = si.id) p`;
+                  WHERE pr.stock_in_id = si.id AND pr.is_deleted = 0) r
+    OUTER APPLY (SELECT SUM(vp.amount) AS paid FROM vendor_payments vp WHERE vp.stock_in_id = si.id AND vp.is_deleted = 0) p`;
 
 const withBalance = (r) => {
   const bill = r2(r.bill_amount);
@@ -45,7 +45,7 @@ const withBalance = (r) => {
 // GET /api/vendor-payments/invoices?supplier_id=&open=1 – the vendor's Stock Ins (bills) with what is still due
 router.get('/invoices', async (req, res) => {
   const supplierId = toId(req.query.supplier_id, 'vendor');
-  const rows = (await query(`${INVOICES} WHERE si.clinic_id = ? AND si.supplier_id = ? ORDER BY si.si_date DESC, si.id DESC`,
+  const rows = (await query(`${INVOICES} WHERE si.clinic_id = ? AND si.is_deleted = 0 AND si.supplier_id = ? ORDER BY si.si_date DESC, si.id DESC`,
     [req.clinicId, supplierId])).map(withBalance);
   res.json({ rows: req.query.open === '1' ? rows.filter((r) => r.balance > 0) : rows });
 });
@@ -53,16 +53,16 @@ router.get('/invoices', async (req, res) => {
 // GET /api/vendor-payments/invoices/:stockInId – one bill with its payments (newest first)
 router.get('/invoices/:stockInId', async (req, res) => {
   const id = toId(req.params.stockInId, 'Stock In');
-  const [row] = await query(`${INVOICES} WHERE si.clinic_id = ? AND si.id = ?`, [req.clinicId, id]);
+  const [row] = await query(`${INVOICES} WHERE si.clinic_id = ? AND si.is_deleted = 0 AND si.id = ?`, [req.clinicId, id]);
   if (!row) throw notFound('Stock In');
-  const payments = await query('SELECT * FROM vendor_payments WHERE stock_in_id = ? ORDER BY pay_date DESC, id DESC', [id]);
+  const payments = await query('SELECT * FROM vendor_payments WHERE stock_in_id = ? AND is_deleted = 0 ORDER BY pay_date DESC, id DESC', [id]);
   res.json({ ...withBalance(row), payments });
 });
 
 // GET /api/vendor-payments?q=&supplier_id=&from=&to=&page= – every payment, newest first, with the total paid
 router.get('/', async (req, res) => {
   const { limit, offset, page } = paging(req.query, { maxLimit: 100 });
-  const where = ['vp.clinic_id = ?'];
+  const where = ['vp.clinic_id = ?', 'vp.is_deleted = 0'];
   const params = [req.clinicId];
   if (req.query.supplier_id) { where.push('vp.supplier_id = ?'); params.push(toId(req.query.supplier_id, 'vendor')); }
   if (isISODate(req.query.from)) { where.push('vp.pay_date >= ?'); params.push(req.query.from); }
@@ -104,7 +104,7 @@ router.post('/', async (req, res) => {
     // one payment at a time per clinic, so two people can't both pay the last of a bill
     await q(`EXEC sp_getapplock @Resource = ?, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000`,
       [`vendor-pay-${req.clinicId}`]);
-    const [row] = await q(`${INVOICES} WHERE si.clinic_id = ? AND si.id = ?`, [req.clinicId, siId]);
+    const [row] = await q(`${INVOICES} WHERE si.clinic_id = ? AND si.is_deleted = 0 AND si.id = ?`, [req.clinicId, siId]);
     if (!row) throw badRequest('Choose a Stock In', 'VALIDATION');
     if (row.supplier_id !== supplierId) throw badRequest('That Stock In is from another vendor', 'VALIDATION');
     if (payDate < String(row.si_date).slice(0, 10)) throw badRequest('Payment date cannot be before the Stock In date', 'VALIDATION');
@@ -121,10 +121,14 @@ router.post('/', async (req, res) => {
   res.status(201).json(saved);
 });
 
-// DELETE /api/vendor-payments/:id – Admin only
+// DELETE /api/vendor-payments/:id – Admin only. The payment stays in the database, marked deleted (who / when),
+// and is left out of every list, balance and report.
 router.delete('/:id', async (req, res) => {
   if (!isAdmin(req.user)) throw forbidden('Only an Admin can delete a payment');
-  const r = await query('DELETE FROM vendor_payments WHERE id = ? AND clinic_id = ?', [toId(req.params.id), req.clinicId]);
+  const r = await query(
+    'UPDATE vendor_payments SET is_deleted = 1, deleted_at = NOW(), deleted_by = ? WHERE id = ? AND clinic_id = ? AND is_deleted = 0',
+    [req.user.id, toId(req.params.id), req.clinicId],
+  );
   if (!r.affectedRows) throw notFound('Payment');
   res.json({ ok: true });
 });

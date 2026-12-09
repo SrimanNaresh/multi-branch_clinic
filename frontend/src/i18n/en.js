@@ -416,7 +416,7 @@ export default {
   'patients.registeredOn': 'Registered',
   'patients.visits': 'Visits',
   'patients.lastVisit': 'Last visit',
-  'patients.deleteConfirm': 'Delete patient {code} – {name}?\n\nThis also deletes ALL their queue tokens, vitals, files, visits, prescriptions, bills and pharmacy issues (issued medicines go back to stock). This cannot be undone.',
+  'patients.deleteConfirm': 'Delete patient {code} – {name}?\n\nThe patient is taken off every list and search. Their visits, bills and pharmacy records are kept (reports and stock do not change), waiting tokens are cancelled, and the Patient ID is not given to anyone else.',
   'patients.deleted': 'Patient {code} deleted',
   'patientImport.download': 'Download',
   'patientImport.downloaded': '{n} patients downloaded',

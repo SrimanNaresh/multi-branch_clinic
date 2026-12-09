@@ -372,7 +372,7 @@ router.get('/patient/:patientId/comparative', requirePermission('visit.examine',
 // POST /api/visits/patient/:patientId/comparative { study_date, study_time, rt_h, lt_h, visit_id? }
 router.post('/patient/:patientId/comparative', requirePermission('visit.examine'), async (req, res) => {
   const patientId = toId(req.params.patientId, 'patient');
-  const [patient] = await query('SELECT id FROM patients WHERE id = ? AND clinic_id = ?', [patientId, req.clinicId]);
+  const [patient] = await query('SELECT id FROM patients WHERE id = ? AND clinic_id = ? AND is_deleted = 0', [patientId, req.clinicId]);
   if (!patient) throw notFound('Patient');
   const row = readComparative(req.body);
   let visitId = null;
@@ -410,7 +410,7 @@ router.delete('/comparative/:id', requirePermission('visit.examine'), async (req
 router.get('/patient/:patientId', requirePermission('patient.history'), async (req, res) => {
   const patientId = toId(req.params.patientId, 'patient');
   const [patient] = await query(
-    'SELECT id, patient_code, name, gender, age_years, dob, mobile, blood_group, address FROM patients WHERE id = ? AND clinic_id = ?',
+    'SELECT id, patient_code, name, gender, age_years, dob, mobile, blood_group, address FROM patients WHERE id = ? AND clinic_id = ? AND is_deleted = 0',
     [patientId, req.clinicId],
   );
   if (!patient) throw notFound('Patient');

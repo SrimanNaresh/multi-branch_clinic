@@ -42,7 +42,7 @@ async function clean(body, clinicId) {
   const billNo = String(body?.bill_no ?? '').trim().toUpperCase();
   if (!billNo) throw badRequest('Enter the Bill No of the supplier bill', 'VALIDATION');
   if (billNo.length > 50) throw badRequest('Bill No: at most 50 characters', 'VALIDATION');
-  const [dup] = await query('SELECT TOP 1 si_no FROM stock_ins WHERE clinic_id = ? AND supplier_id = ? AND bill_no = ?', [clinicId, supplierId, billNo]);
+  const [dup] = await query('SELECT TOP 1 si_no FROM stock_ins WHERE clinic_id = ? AND supplier_id = ? AND bill_no = ? AND is_deleted = 0', [clinicId, supplierId, billNo]);
   if (dup) throw badRequest(`Bill ${billNo} of ${vendor.name} is already in as ${dup.si_no}`, 'VALIDATION');
 
   const input = (Array.isArray(body?.rows) ? body.rows : []).filter((r) => String(r?.name ?? '').trim() || r?.item_id);
@@ -221,7 +221,7 @@ router.post('/drafts', async (req, res) => {
   // a warning (still saved) when the same vendor's Bill No is already in a Stock In or another draft
   let warning = null;
   if (supplierId && billNo) {
-    const [si] = await query('SELECT TOP 1 si_no FROM stock_ins WHERE clinic_id = ? AND supplier_id = ? AND bill_no = ?', [req.clinicId, supplierId, billNo]);
+    const [si] = await query('SELECT TOP 1 si_no FROM stock_ins WHERE clinic_id = ? AND supplier_id = ? AND bill_no = ? AND is_deleted = 0', [req.clinicId, supplierId, billNo]);
     const [other] = await query('SELECT TOP 1 id FROM ips_drafts WHERE clinic_id = ? AND supplier_id = ? AND bill_no = ? AND id <> ?', [req.clinicId, supplierId, billNo, id]);
     if (si) warning = `This bill is already in as ${si.si_no}`;
     else if (other) warning = 'Another draft has the same vendor and Bill No';

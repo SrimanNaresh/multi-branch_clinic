@@ -41,6 +41,7 @@ async function orderLines(clinicId, poId, exceptId = 0) {
             COALESCE(r.qty, 0) AS received, COALESCE(r.free_qty, 0) AS received_free
        FROM purchase_order_items l
        OUTER APPLY (SELECT SUM(s.qty) AS qty, SUM(s.free_qty) AS free_qty FROM stock_in_items s
+                     JOIN stock_ins sh ON sh.id = s.stock_in_id AND sh.is_deleted = 0
                      WHERE s.po_item_id = l.id AND s.stock_in_id <> ?) r
       WHERE l.po_id = ? AND l.clinic_id = ? ORDER BY l.id`,
     [exceptId, poId, clinicId],
@@ -56,7 +57,7 @@ async function orderLines(clinicId, poId, exceptId = 0) {
 export async function billNoTaken(clinicId, supplierId, billNo, exceptId = 0) {
   if (!billNo) return null;
   const [row] = await query(
-    'SELECT TOP 1 si_no FROM stock_ins WHERE clinic_id = ? AND supplier_id = ? AND bill_no = ? AND id <> ?',
+    'SELECT TOP 1 si_no FROM stock_ins WHERE clinic_id = ? AND supplier_id = ? AND bill_no = ? AND id <> ? AND is_deleted = 0',
     [clinicId, supplierId, billNo, exceptId],
   );
   return row?.si_no || null;
@@ -65,7 +66,7 @@ export async function billNoTaken(clinicId, supplierId, billNo, exceptId = 0) {
 async function clean(body, clinicId, exceptId = 0, saved = new Map()) {
   const supplierId = toId(body?.supplier_id, 'vendor');
   const poId = toId(body?.po_id, 'purchase order');
-  const [po] = await query('SELECT id, supplier_id FROM purchase_orders WHERE id = ? AND clinic_id = ?', [poId, clinicId]);
+  const [po] = await query('SELECT id, supplier_id FROM purchase_orders WHERE id = ? AND clinic_id = ? AND is_deleted = 0', [poId, clinicId]);
   if (!po) throw badRequest('Choose a purchase order', 'VALIDATION');
   if (po.supplier_id !== supplierId) throw badRequest('That purchase order is for another vendor', 'VALIDATION');
   const siDate = body?.si_date || todayISO();
@@ -114,7 +115,9 @@ async function clean(body, clinicId, exceptId = 0, saved = new Map()) {
  * Saves the lines of a Stock In: stock moves by (new − old) quantity per item (paid + free), never below zero,
  * and each item's selling price becomes its line's Sel.Amount. `note` names the change in the stock history.
  */
-export async function applyLines(q, clinicId, userId, siId, supplierId, oldLines, lines, note) {
+// lines = null (delete): only undo the stock of oldLines; the saved lines (batches) are kept
+export async function applyLines(q, clinicId, userId, siId, supplierId, oldLines, newLines, note) {
+  const lines = newLines || [];
   await lockStock(q, clinicId);
   const change = new Map();
   for (const l of oldLines) change.set(l.item_id, (change.get(l.item_id) || 0) - Number(l.qty) - Number(l.free_qty));
@@ -132,6 +135,7 @@ export async function applyLines(q, clinicId, userId, siId, supplierId, oldLines
       note, created_by: userId,
     });
   }
+  if (!newLines) return;
   for (const l of lines) await q('UPDATE items SET price = ?, updated_at = NOW() WHERE id = ?', [l.sel_amount, l.item_id]);
   await q('DELETE FROM stock_in_items WHERE stock_in_id = ? AND clinic_id = ?', [siId, clinicId]);
   for (const l of lines) await insertRow(q, 'stock_in_items', { clinic_id: clinicId, stock_in_id: siId, ...l });
@@ -139,20 +143,20 @@ export async function applyLines(q, clinicId, userId, siId, supplierId, oldLines
 
 /** Why a saved Stock In can no longer be changed (a Return or a Sale uses its batches), or null */
 async function lockReason(q, clinicId, id) {
-  const [returned] = await q('SELECT TOP 1 return_no FROM purchase_returns WHERE stock_in_id = ? AND clinic_id = ?', [id, clinicId]);
+  const [returned] = await q('SELECT TOP 1 return_no FROM purchase_returns WHERE stock_in_id = ? AND clinic_id = ? AND is_deleted = 0', [id, clinicId]);
   if (returned) return `Return ${returned.return_no} is made from this Stock In – it can no longer be changed`;
   const [sold] = await q(
-    'SELECT TOP 1 s.sale_no FROM sale_items i JOIN sales s ON s.id = i.sale_id JOIN stock_in_items l ON l.id = i.stock_in_item_id WHERE l.stock_in_id = ?', [id],
+    'SELECT TOP 1 s.sale_no FROM sale_items i JOIN sales s ON s.id = i.sale_id AND s.is_deleted = 0 JOIN stock_in_items l ON l.id = i.stock_in_item_id WHERE l.stock_in_id = ?', [id],
   );
   if (sold) return `Sale ${sold.sale_no} is made from this Stock In's batches – it can no longer be changed`;
-  const [paid] = await q('SELECT TOP 1 payment_no FROM vendor_payments WHERE stock_in_id = ? AND clinic_id = ?', [id, clinicId]);
+  const [paid] = await q('SELECT TOP 1 payment_no FROM vendor_payments WHERE stock_in_id = ? AND clinic_id = ? AND is_deleted = 0', [id, clinicId]);
   if (paid) return `Payment ${paid.payment_no} is made against this Stock In – it can no longer be changed`;
   const [adjusted] = await q(
-    'SELECT TOP 1 a.adj_no FROM stock_adjustment_items i JOIN stock_adjustments a ON a.id = i.adjustment_id JOIN stock_in_items l ON l.id = i.stock_in_item_id WHERE l.stock_in_id = ?', [id],
+    'SELECT TOP 1 a.adj_no FROM stock_adjustment_items i JOIN stock_adjustments a ON a.id = i.adjustment_id AND a.is_deleted = 0 JOIN stock_in_items l ON l.id = i.stock_in_item_id WHERE l.stock_in_id = ?', [id],
   );
   if (adjusted) return `Adjustment ${adjusted.adj_no} uses this Stock In's batches – it can no longer be changed`;
   const [returnedBack] = await q(
-    'SELECT TOP 1 r.return_no FROM sales_return_items i JOIN sales_returns r ON r.id = i.sales_return_id JOIN stock_in_items l ON l.id = i.stock_in_item_id WHERE l.stock_in_id = ?', [id],
+    'SELECT TOP 1 r.return_no FROM sales_return_items i JOIN sales_returns r ON r.id = i.sales_return_id AND r.is_deleted = 0 JOIN stock_in_items l ON l.id = i.stock_in_item_id WHERE l.stock_in_id = ?', [id],
   );
   if (returnedBack) return `Sales Return ${returnedBack.return_no} uses this Stock In's batches – it can no longer be changed`;
   return null;
@@ -162,7 +166,7 @@ async function loadStockIn(clinicId, id) {
   const [si] = await query(
     `SELECT si.*, s.name AS supplier_name, p.po_no FROM stock_ins si
        JOIN suppliers s ON s.id = si.supplier_id JOIN purchase_orders p ON p.id = si.po_id
-      WHERE si.id = ? AND si.clinic_id = ?`, [id, clinicId],
+      WHERE si.id = ? AND si.clinic_id = ? AND si.is_deleted = 0`, [id, clinicId],
   );
   if (!si) throw notFound('Stock In');
   si.lines = await query('SELECT * FROM stock_in_items WHERE stock_in_id = ? ORDER BY id', [id]);
@@ -173,7 +177,7 @@ async function loadStockIn(clinicId, id) {
 // GET /api/stock-in?q=&page= – newest first
 router.get('/', async (req, res) => {
   const { limit, offset, page } = paging(req.query, { maxLimit: 100 });
-  const where = ['si.clinic_id = ?'];
+  const where = ['si.clinic_id = ?', 'si.is_deleted = 0'];
   const params = [req.clinicId];
   if (req.query.supplier_id) {                      // Return: one vendor's Stock Ins
     where.push('si.supplier_id = ?');
@@ -205,7 +209,7 @@ router.get('/lines', async (req, res) => {
   const { limit, offset, page } = paging(req.query, { maxLimit: 200 });
   const byDate = req.query.group === 'date';
   const groupCol = byDate ? 'si.si_date' : 'l.item_name';
-  const where = ['si.clinic_id = ?'];
+  const where = ['si.clinic_id = ?', 'si.is_deleted = 0'];
   const params = [req.clinicId];
   if (req.query.q) {
     where.push('(l.item_name LIKE ? OR l.batch_no LIKE ? OR si.si_no LIKE ? OR si.bill_no LIKE ? OR s.name LIKE ?)');
@@ -252,7 +256,7 @@ router.get('/lines', async (req, res) => {
 // GET /api/stock-in/order/:poId?except= – the order's lines to receive (ordered, already received)
 router.get('/order/:poId', async (req, res) => {
   const poId = toId(req.params.poId);
-  const [po] = await query('SELECT id FROM purchase_orders WHERE id = ? AND clinic_id = ?', [poId, req.clinicId]);
+  const [po] = await query('SELECT id FROM purchase_orders WHERE id = ? AND clinic_id = ? AND is_deleted = 0', [poId, req.clinicId]);
   if (!po) throw notFound('Purchase order');
   const except = req.query.except ? toId(req.query.except) : 0;
   res.json({ rows: await orderLines(req.clinicId, poId, except) });
@@ -290,7 +294,7 @@ router.put('/:id', async (req, res) => {
     .map((l) => [l.po_item_id, { mfg_date: iso(l.mfg_date), exp_date: iso(l.exp_date) }]));
   const { head, lines } = await clean(req.body, req.clinicId, id, savedDates);
   await tx(async (q) => {
-    const [si] = await q('SELECT si_no FROM stock_ins WITH (UPDLOCK) WHERE id = ? AND clinic_id = ?', [id, req.clinicId]);
+    const [si] = await q('SELECT si_no FROM stock_ins WITH (UPDLOCK) WHERE id = ? AND clinic_id = ? AND is_deleted = 0', [id, req.clinicId]);
     if (!si) throw notFound('Stock In');
     const locked = await lockReason(q, req.clinicId, id);
     if (locked) throw badRequest(locked, 'VALIDATION');
@@ -302,18 +306,19 @@ router.put('/:id', async (req, res) => {
   res.json(await loadStockIn(req.clinicId, id));
 });
 
-// DELETE /api/stock-in/:id – Admin only; takes its quantities back out of stock
+// DELETE /api/stock-in/:id – Admin only; takes its quantities back out of stock. The Stock In and its lines
+// (batches) stay in the database, marked deleted (who / when), and are left out everywhere.
 router.delete('/:id', async (req, res) => {
   if (!isAdmin(req.user)) throw forbidden('Only an Admin can delete a Stock In');
   const id = toId(req.params.id);
   await tx(async (q) => {
-    const [si] = await q('SELECT si_no, supplier_id FROM stock_ins WITH (UPDLOCK) WHERE id = ? AND clinic_id = ?', [id, req.clinicId]);
+    const [si] = await q('SELECT si_no, supplier_id FROM stock_ins WITH (UPDLOCK) WHERE id = ? AND clinic_id = ? AND is_deleted = 0', [id, req.clinicId]);
     if (!si) throw notFound('Stock In');
     const locked = await lockReason(q, req.clinicId, id);
     if (locked) throw badRequest(locked.replace('changed', 'deleted'), 'VALIDATION');
     const old = await q('SELECT item_id, qty, free_qty FROM stock_in_items WHERE stock_in_id = ?', [id]);
-    await applyLines(q, req.clinicId, req.user.id, id, si.supplier_id, old, [], `Stock In ${si.si_no} deleted`);
-    await q('DELETE FROM stock_ins WHERE id = ?', [id]);
+    await q('UPDATE stock_ins SET is_deleted = 1, deleted_at = NOW(), deleted_by = ?, updated_at = NOW() WHERE id = ?', [req.user.id, id]);
+    await applyLines(q, req.clinicId, req.user.id, id, si.supplier_id, old, null, `Stock In ${si.si_no} deleted`);
   });
   res.json({ ok: true });
 });

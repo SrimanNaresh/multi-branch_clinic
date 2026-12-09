@@ -30,13 +30,13 @@ router.get('/', async (req, res) => {
             SUM(CASE WHEN sale_date = ? THEN total_amount ELSE 0 END) AS today_amount,
             SUM(CASE WHEN sale_date >= ? THEN 1 ELSE 0 END) AS month_count,
             SUM(CASE WHEN sale_date >= ? THEN total_amount ELSE 0 END) AS month_amount
-       FROM sales WHERE clinic_id = ? AND sale_date >= ?`,
+       FROM sales WHERE clinic_id = ? AND is_deleted = 0 AND sale_date >= ?`,
     [today, today, monthStart, monthStart, c, monthStart < weekStart ? monthStart : weekStart],
   );
   const [returns] = await query(
     `SELECT SUM(CASE WHEN return_date = ? THEN total_amount ELSE 0 END) AS today_amount,
             SUM(total_amount) AS month_amount
-       FROM sales_returns WHERE clinic_id = ? AND return_date >= ?`,
+       FROM sales_returns WHERE clinic_id = ? AND is_deleted = 0 AND return_date >= ?`,
     [today, c, monthStart],
   );
   const [purchases] = await query(
@@ -45,7 +45,7 @@ router.get('/', async (req, res) => {
        FROM stock_ins si JOIN stock_in_items l ON l.stock_in_id = si.id
        LEFT JOIN purchase_order_items p ON p.id = l.po_item_id
        CROSS APPLY (SELECT ROUND(l.qty * l.rate, 2) + ROUND(l.qty * l.rate * COALESCE(p.gst_percent, 0) / 100, 2) AS total) a
-      WHERE si.clinic_id = ? AND si.si_date >= ?`,
+      WHERE si.clinic_id = ? AND si.is_deleted = 0 AND si.si_date >= ?`,
     [today, today, c, monthStart],
   );
   const [stock] = await query(
@@ -65,7 +65,8 @@ router.get('/', async (req, res) => {
   const batches = await query(
     `SELECT x.* FROM (
        SELECT l.id, l.item_name, l.batch_no, l.exp_date, ${batchLeftSql('l')} AS left_qty
-         FROM stock_in_items l WHERE l.clinic_id = ? AND l.exp_date IS NOT NULL AND l.exp_date <= ?
+         FROM stock_in_items l JOIN stock_ins si ON si.id = l.stock_in_id AND si.is_deleted = 0
+        WHERE l.clinic_id = ? AND l.exp_date IS NOT NULL AND l.exp_date <= ?
      ) x WHERE x.left_qty > 0 ORDER BY x.exp_date, x.item_name`,
     [0, 0, 0, c, soon],
   );
@@ -79,14 +80,14 @@ router.get('/', async (req, res) => {
        OUTER APPLY (SELECT SUM(ri.amount + ROUND(ri.amount * COALESCE(pl.gst_percent, 0) / 100, 2)) AS returned
                       FROM purchase_returns pr JOIN purchase_return_items ri ON ri.return_id = pr.id
                       JOIN stock_in_items l ON l.id = ri.stock_in_item_id LEFT JOIN purchase_order_items pl ON pl.id = l.po_item_id
-                     WHERE pr.stock_in_id = si.id) r
-       OUTER APPLY (SELECT SUM(vp.amount) AS paid FROM vendor_payments vp WHERE vp.stock_in_id = si.id) p
-      WHERE si.clinic_id = ?`,
+                     WHERE pr.stock_in_id = si.id AND pr.is_deleted = 0) r
+       OUTER APPLY (SELECT SUM(vp.amount) AS paid FROM vendor_payments vp WHERE vp.stock_in_id = si.id AND vp.is_deleted = 0) p
+      WHERE si.clinic_id = ? AND si.is_deleted = 0`,
     [c],
   );
   const days = await query(
     `SELECT sale_date, COUNT(*) AS bills, SUM(total_amount) AS amount FROM sales
-      WHERE clinic_id = ? AND sale_date >= ? GROUP BY sale_date`,
+      WHERE clinic_id = ? AND is_deleted = 0 AND sale_date >= ? GROUP BY sale_date`,
     [c, weekStart],
   );
   const byDay = new Map(days.map((d) => [String(d.sale_date).slice(0, 10), d]));
@@ -95,7 +96,7 @@ router.get('/', async (req, res) => {
     return { date: d, bills: byDay.get(d)?.bills || 0, amount: r2(byDay.get(d)?.amount) };
   });
   const recent = await query(
-    `SELECT TOP 6 id, sale_no, sale_date, customer_name, total_amount FROM sales WHERE clinic_id = ? ORDER BY id DESC`, [c],
+    `SELECT TOP 6 id, sale_no, sale_date, customer_name, total_amount FROM sales WHERE clinic_id = ? AND is_deleted = 0 ORDER BY id DESC`, [c],
   );
 
   res.json({

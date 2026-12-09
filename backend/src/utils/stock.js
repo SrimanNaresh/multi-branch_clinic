@@ -20,13 +20,14 @@ export async function lockStock(q, clinicId) {
 /**
  * SQL for the packs left in one batch (`a` = a stock_in_items alias): received (paid + free) − returned to the
  * vendor − sold + returned by customers + adjusted in − adjusted out. Takes 3 parameters, in this order: the
- * sale, the sales return and the stock adjustment whose own lines are to be left out (0 = none).
+ * sale, the sales return and the stock adjustment whose own lines are to be left out (0 = none). Lines of a
+ * deleted document (is_deleted = 1, kept in the database) never count.
  */
 export const batchLeftSql = (a = 'l') => `(${a}.qty + ${a}.free_qty
-  - COALESCE((SELECT SUM(r.qty) FROM purchase_return_items r WHERE r.stock_in_item_id = ${a}.id), 0)
-  - COALESCE((SELECT SUM(s.qty) FROM sale_items s WHERE s.stock_in_item_id = ${a}.id AND s.sale_id <> ?), 0)
-  + COALESCE((SELECT SUM(x.qty) FROM sales_return_items x WHERE x.stock_in_item_id = ${a}.id AND x.sales_return_id <> ?), 0)
-  + COALESCE((SELECT SUM(j.in_qty - j.out_qty) FROM stock_adjustment_items j WHERE j.stock_in_item_id = ${a}.id AND j.adjustment_id <> ?), 0))`;
+  - COALESCE((SELECT SUM(r.qty) FROM purchase_return_items r JOIN purchase_returns rh ON rh.id = r.return_id AND rh.is_deleted = 0 WHERE r.stock_in_item_id = ${a}.id), 0)
+  - COALESCE((SELECT SUM(s.qty) FROM sale_items s JOIN sales sh ON sh.id = s.sale_id AND sh.is_deleted = 0 WHERE s.stock_in_item_id = ${a}.id AND s.sale_id <> ?), 0)
+  + COALESCE((SELECT SUM(x.qty) FROM sales_return_items x JOIN sales_returns xh ON xh.id = x.sales_return_id AND xh.is_deleted = 0 WHERE x.stock_in_item_id = ${a}.id AND x.sales_return_id <> ?), 0)
+  + COALESCE((SELECT SUM(j.in_qty - j.out_qty) FROM stock_adjustment_items j JOIN stock_adjustments jh ON jh.id = j.adjustment_id AND jh.is_deleted = 0 WHERE j.stock_in_item_id = ${a}.id AND j.adjustment_id <> ?), 0))`;
 
 /** Refuses the save when any of these batches would be left with less than nothing (call after the change). */
 export async function assertBatchesNotNegative(q, clinicId, batchIds) {

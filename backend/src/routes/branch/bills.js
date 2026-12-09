@@ -101,7 +101,7 @@ router.post('/', requirePermission('bill.create'), async (req, res) => {
       issueIds = d.issueIds;
     } else {
       patientId = toId(body.patient_id, 'patient');
-      const [p] = await q('SELECT id FROM patients WHERE id = ? AND clinic_id = ?', [patientId, req.clinicId]);
+      const [p] = await q('SELECT id FROM patients WHERE id = ? AND clinic_id = ? AND is_deleted = 0', [patientId, req.clinicId]);
       if (!p) throw notFound('Patient');
     }
     lines = [...lines, ...extra];

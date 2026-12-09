@@ -40,7 +40,7 @@ async function getPatient(clinicId, id) {
     `SELECT p.*,
             (SELECT COUNT(*) FROM visits v WHERE v.patient_id = p.id AND v.clinic_id = p.clinic_id) AS visit_count,
             (SELECT MAX(v.visit_date) FROM visits v WHERE v.patient_id = p.id AND v.clinic_id = p.clinic_id) AS last_visit
-       FROM patients p WHERE p.id = ? AND p.clinic_id = ?`,
+       FROM patients p WHERE p.id = ? AND p.clinic_id = ? AND p.is_deleted = 0`,
     [id, clinicId],
   );
   return row;
@@ -49,7 +49,7 @@ async function getPatient(clinicId, id) {
 // GET /api/patients?q=&page=&limit=&status=
 router.get('/', requirePermission('patient.view'), async (req, res) => {
   const { limit, offset, page } = paging(req.query);
-  const where = ['p.clinic_id = ?'];
+  const where = ['p.clinic_id = ?', 'p.is_deleted = 0'];
   const params = [req.clinicId];
   if (req.query.q) {
     where.push('(p.name LIKE ? OR p.mobile LIKE ? OR p.patient_code LIKE ? OR p.alt_mobile LIKE ?)');
@@ -166,7 +166,7 @@ router.get('/code-gaps', superAdminOnly, async (req, res) => {
 router.get('/export', superAdminOnly, async (req, res) => {
   const rows = await query(
     `SELECT patient_code, name, age_years, gender, dob, blood_group, address, mobile, alt_mobile, email, notes, city, status, created_at
-       FROM patients WHERE clinic_id = ? ORDER BY id`,
+       FROM patients WHERE clinic_id = ? AND is_deleted = 0 ORDER BY id`,
     [req.clinicId],
   );
   res.json({ rows });
@@ -224,7 +224,7 @@ router.post('/import', superAdminOnly, async (req, res) => {
     const created = [];
     const skipped = [];
     for (const { line, data } of checked) {
-      const [dupe] = await q('SELECT TOP 1 patient_code FROM patients WITH (UPDLOCK, HOLDLOCK) WHERE clinic_id = ? AND mobile = ? AND name = ?',
+      const [dupe] = await q('SELECT TOP 1 patient_code FROM patients WITH (UPDLOCK, HOLDLOCK) WHERE clinic_id = ? AND mobile = ? AND name = ? AND is_deleted = 0',
         [req.clinicId, data.mobile, data.name]);
       if (dupe) { skipped.push({ line, name: data.name, patient_code: dupe.patient_code, reason: 'same' }); continue; }
       let code = data.patient_code;
@@ -259,7 +259,7 @@ router.post('/bulk', superAdminOnly, async (req, res) => {
   const ids = input.map((r) => toId(r?.id, 'patient'));
   if (new Set(ids).size !== ids.length) throw badRequest('A patient is listed twice', 'VALIDATION');
   const found = await query(
-    `SELECT id, patient_code, name FROM patients WHERE clinic_id = ? AND id IN (${ids.map(() => '?').join(', ')})`,
+    `SELECT id, patient_code, name FROM patients WHERE clinic_id = ? AND is_deleted = 0 AND id IN (${ids.map(() => '?').join(', ')})`,
     [req.clinicId, ...ids],
   );
   const byId = new Map(found.map((p) => [p.id, p]));
@@ -320,7 +320,7 @@ router.post('/bulk', superAdminOnly, async (req, res) => {
     }
     for (const c of changes) {
       const { sql, params } = setClause(c.data);
-      await q(`UPDATE patients SET ${sql}, updated_at = NOW() WHERE id = ? AND clinic_id = ?`, [...params, c.id, req.clinicId]);
+      await q(`UPDATE patients SET ${sql}, updated_at = NOW() WHERE id = ? AND clinic_id = ? AND is_deleted = 0`, [...params, c.id, req.clinicId]);
     }
   });
   res.json({ updated: changes.length });
@@ -339,7 +339,7 @@ router.post('/with-id', superAdminOnly, async (req, res) => {
 
   if (!req.body.force) {
     const dupes = await query(
-      'SELECT TOP 5 id, patient_code, name, mobile FROM patients WHERE clinic_id = ? AND mobile = ? AND name = ?',
+      'SELECT TOP 5 id, patient_code, name, mobile FROM patients WHERE clinic_id = ? AND mobile = ? AND name = ? AND is_deleted = 0',
       [req.clinicId, data.mobile, data.name],
     );
     if (dupes.length) {
@@ -369,7 +369,7 @@ router.get('/:id/attachments', requirePermission('patient.view', 'patient.histor
 // POST /api/patients/:id/attachments?type=photo|pdf&category=&name=  (body: the file) – a file of the patient, not of one visit
 router.post('/:id/attachments', requirePermission('patient.edit', 'vitals.record', 'bill.create'), async (req, res) => {
   const id = toId(req.params.id);
-  const [p] = await query('SELECT id FROM patients WHERE id = ? AND clinic_id = ?', [id, req.clinicId]);
+  const [p] = await query('SELECT id FROM patients WHERE id = ? AND clinic_id = ? AND is_deleted = 0', [id, req.clinicId]);
   if (!p) throw notFound('Patient');
   res.status(201).json(await saveAttachment(req, { patientId: id }));
 });
@@ -399,7 +399,7 @@ router.post('/', requirePermission('patient.create'), async (req, res) => {
 
   if (!req.body.force) {
     const dupes = await query(
-      'SELECT TOP 5 id, patient_code, name, mobile FROM patients WHERE clinic_id = ? AND mobile = ? AND name = ?',
+      'SELECT TOP 5 id, patient_code, name, mobile FROM patients WHERE clinic_id = ? AND mobile = ? AND name = ? AND is_deleted = 0',
       [req.clinicId, data.mobile, data.name],
     );
     if (dupes.length) {
@@ -422,77 +422,27 @@ router.post('/', requirePermission('patient.create'), async (req, res) => {
 router.put('/:id', requirePermission('patient.edit'), async (req, res) => {
   const id = toId(req.params.id);
   const { sql, params } = setClause(clean(req.body));
-  const r = await query(`UPDATE patients SET ${sql}, updated_at = NOW() WHERE id = ? AND clinic_id = ?`, [...params, id, req.clinicId]);
+  const r = await query(`UPDATE patients SET ${sql}, updated_at = NOW() WHERE id = ? AND clinic_id = ? AND is_deleted = 0`, [...params, id, req.clinicId]);
   if (!r.affectedRows) throw notFound('Patient');
   res.json(await getPatient(req.clinicId, id));
 });
 
-// DELETE /api/patients/:id – Super Admin only. Removes the patient and everything linked to them, in one
-// transaction: queue tokens, vitals, attachments, visits, prescriptions, comparative study, bills (+ lines)
-// and pharmacy issues (+ lines). Medicines issued to the patient are put back into stock (logged as a return).
+// DELETE /api/patients/:id – Super Admin only. Nothing is removed from the database: the patient is marked
+// deleted (who / when) and left out of every list, search and count. Their visits, bills and pharmacy issues
+// stay as they are (that money and stock were real), so reports and stock do not change. Tokens still
+// waiting in the queue are cancelled. The Patient ID stays used (it is never given to another patient).
 router.delete('/:id', async (req, res) => {
   if (req.user.role !== 'super_admin') throw forbidden('Only Super Admin can delete patients');
   const id = toId(req.params.id);
   const clinicId = req.clinicId;
   const result = await tx(async (q) => {
-    const [p] = await q('SELECT id, patient_code FROM patients WITH (UPDLOCK, ROWLOCK) WHERE id = ? AND clinic_id = ?', [id, clinicId]);
+    const [p] = await q('SELECT id, patient_code FROM patients WITH (UPDLOCK, ROWLOCK) WHERE id = ? AND clinic_id = ? AND is_deleted = 0', [id, clinicId]);
     if (!p) throw notFound('Patient');
-
-    const ids = async (sql, params) => (await q(sql, params)).map((r) => r.id);
-    const visitIds = await ids('SELECT id FROM visits WHERE patient_id = ? AND clinic_id = ?', [id, clinicId]);
-    const queueIds = await ids('SELECT id FROM queue_entries WHERE patient_id = ? AND clinic_id = ?', [id, clinicId]);
-    const issueIds = await ids(
-      `SELECT id FROM pharmacy_issues WHERE clinic_id = ? AND (patient_id = ?${visitIds.length ? ' OR visit_id IN (?)' : ''})`,
-      visitIds.length ? [clinicId, id, visitIds] : [clinicId, id],
-    );
-    const billIds = await ids(
-      `SELECT id FROM bills WHERE clinic_id = ? AND (patient_id = ?${visitIds.length ? ' OR visit_id IN (?)' : ''})`,
-      visitIds.length ? [clinicId, id, visitIds] : [clinicId, id],
-    );
-
-    // Put issued medicines back into stock (items locked in id order, same as dispensing)
-    let restored = 0;
-    if (issueIds.length) {
-      const lines = await q(
-        'SELECT item_id, SUM(qty) AS qty FROM pharmacy_issue_items WHERE issue_id IN (?) GROUP BY item_id ORDER BY item_id', [issueIds],
-      );
-      if (lines.length) {
-        await lockStock(q, clinicId);
-        for (const l of lines) {
-          const [it] = await q('SELECT id, stock_qty FROM items WITH (UPDLOCK, ROWLOCK) WHERE id = ?', [l.item_id]);
-          if (!it) continue;
-          const balance = r4(Number(it.stock_qty) + Number(l.qty));
-          await q('UPDATE items SET stock_qty = ?, updated_at = NOW() WHERE id = ?', [balance, it.id]);
-          await insertRow(q, 'stock_movements', {
-            clinic_id: clinicId, item_id: it.id, qty_change: l.qty, balance_after: balance,
-            reason: 'return', ref_type: 'patient_delete', ref_id: id,
-            note: `Patient ${p.patient_code} deleted`, created_by: req.user.id,
-          });
-          restored += 1;
-        }
-      }
-      await q('DELETE FROM pharmacy_issue_items WHERE issue_id IN (?)', [issueIds]);
-      await q('DELETE FROM pharmacy_issues WHERE id IN (?)', [issueIds]);
-    }
-    if (billIds.length) {
-      await q('DELETE FROM bill_items WHERE bill_id IN (?)', [billIds]);
-      await q('DELETE FROM bills WHERE id IN (?)', [billIds]);
-    }
-    if (visitIds.length) {
-      await q('DELETE FROM prescriptions WHERE visit_id IN (?)', [visitIds]);
-      await q('DELETE FROM comparative_study WHERE visit_id IN (?)', [visitIds]);
-    }
-    await q('DELETE FROM comparative_study WHERE patient_id = ? AND clinic_id = ?', [id, clinicId]);
-    await q(`DELETE FROM patient_vitals WHERE patient_id = ?${queueIds.length ? ' OR queue_id IN (?)' : ''}`, queueIds.length ? [id, queueIds] : [id]);
-    await q(`DELETE FROM patient_attachments WHERE patient_id = ?${queueIds.length ? ' OR queue_id IN (?)' : ''}`, queueIds.length ? [id, queueIds] : [id]);
-    if (visitIds.length) await q('DELETE FROM visits WHERE id IN (?)', [visitIds]);
-    if (queueIds.length) await q('DELETE FROM queue_entries WHERE id IN (?)', [queueIds]);
-    await q('DELETE FROM patients WHERE id = ? AND clinic_id = ?', [id, clinicId]);
-
-    return {
-      patient_code: p.patient_code, visits: visitIds.length, queue: queueIds.length,
-      bills: billIds.length, pharmacy_issues: issueIds.length, stock_items_restored: restored,
-    };
+    await q('UPDATE patients SET is_deleted = 1, deleted_at = NOW(), deleted_by = ?, updated_at = NOW() WHERE id = ? AND clinic_id = ?',
+      [req.user.id, id, clinicId]);
+    const cancelled = await q("UPDATE queue_entries SET status = 'cancelled' WHERE patient_id = ? AND clinic_id = ? AND status = 'waiting'",
+      [id, clinicId]);
+    return { patient_code: p.patient_code, queue_cancelled: cancelled.affectedRows || 0 };
   });
   res.json({ ok: true, ...result });
 });

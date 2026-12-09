@@ -82,7 +82,7 @@ const saveLines = async (q, clinicId, poId, lines) => {
 async function loadOrder(clinicId, id) {
   const [po] = await query(
     `SELECT p.*, s.name AS supplier_name FROM purchase_orders p JOIN suppliers s ON s.id = p.supplier_id
-      WHERE p.id = ? AND p.clinic_id = ?`, [id, clinicId],
+      WHERE p.id = ? AND p.clinic_id = ? AND p.is_deleted = 0`, [id, clinicId],
   );
   if (!po) throw notFound('Purchase order');
   po.lines = await query('SELECT * FROM purchase_order_items WHERE po_id = ? ORDER BY id', [id]);
@@ -92,7 +92,7 @@ async function loadOrder(clinicId, id) {
 // GET /api/purchases?q=&supplier_id=&page= – newest first
 router.get('/', async (req, res) => {
   const { limit, offset, page } = paging(req.query, { maxLimit: 100 });
-  const where = ['p.clinic_id = ?'];
+  const where = ['p.clinic_id = ?', 'p.is_deleted = 0'];
   const params = [req.clinicId];
   if (req.query.supplier_id) {                      // Stock In: one vendor's orders
     where.push('p.supplier_id = ?');
@@ -100,7 +100,8 @@ router.get('/', async (req, res) => {
   }
   if (req.query.open === '1') {                     // Stock In: leave out orders already fully received
     where.push(`(p.id = ? OR EXISTS (SELECT 1 FROM purchase_order_items l WHERE l.po_id = p.id
-      AND l.qty + l.free_qty > COALESCE((SELECT SUM(x.qty + x.free_qty) FROM stock_in_items x WHERE x.po_item_id = l.id), 0)))`);
+      AND l.qty + l.free_qty > COALESCE((SELECT SUM(x.qty + x.free_qty) FROM stock_in_items x JOIN stock_ins xh ON xh.id = x.stock_in_id AND xh.is_deleted = 0
+                                    WHERE x.po_item_id = l.id), 0)))`);
     params.push(req.query.include ? toId(req.query.include) : 0);   // the order of the Stock In being edited
   }
   if (req.query.q) {
@@ -128,7 +129,7 @@ router.get('/old-prices', async (req, res) => {
     `SELECT x.item_id, x.rate FROM (
        SELECT l.item_id, l.rate, ROW_NUMBER() OVER (PARTITION BY l.item_id ORDER BY p.po_date DESC, p.id DESC) AS n
          FROM purchase_order_items l JOIN purchase_orders p ON p.id = l.po_id
-        WHERE p.clinic_id = ? AND p.supplier_id = ? AND l.item_id IN (${ids.map(() => '?').join(', ')})${req.query.except ? ' AND p.id <> ?' : ''}
+        WHERE p.clinic_id = ? AND p.is_deleted = 0 AND p.supplier_id = ? AND l.item_id IN (${ids.map(() => '?').join(', ')})${req.query.except ? ' AND p.id <> ?' : ''}
      ) x WHERE x.n = 1`,
     [req.clinicId, supplierId, ...ids, ...(req.query.except ? [toId(req.query.except)] : [])],
   );
@@ -159,7 +160,7 @@ router.put('/:id', async (req, res) => {
   const { order, lines } = await clean(req.body, req.clinicId);
   await tx(async (q) => {
     // once goods are received against it (Stock In), the order's lines are fixed
-    const [received] = await q('SELECT TOP 1 si_no FROM stock_ins WHERE po_id = ? AND clinic_id = ?', [id, req.clinicId]);
+    const [received] = await q('SELECT TOP 1 si_no FROM stock_ins WHERE po_id = ? AND clinic_id = ? AND is_deleted = 0', [id, req.clinicId]);
     if (received) throw badRequest(`Stock In ${received.si_no} is already made for this order – it can no longer be changed`, 'VALIDATION');
     const r = await q(
       `UPDATE purchase_orders SET supplier_id = ?, po_date = ?, details = ?, disc_percent = ?, disc_amount = ?, round_off = ?,
@@ -173,17 +174,17 @@ router.put('/:id', async (req, res) => {
   res.json(await loadOrder(req.clinicId, id));
 });
 
-// DELETE /api/purchases/:id – Admin only, and only while no Stock In is made for the order
+// DELETE /api/purchases/:id – Admin only, and only while no Stock In is made for the order. The order and its
+// lines stay in the database, marked deleted (who / when), and are left out everywhere.
 router.delete('/:id', async (req, res) => {
   if (!isAdmin(req.user)) throw forbidden('Only an Admin can delete an order');
   const id = toId(req.params.id);
   await tx(async (q) => {
-    const [po] = await q('SELECT id FROM purchase_orders WITH (UPDLOCK) WHERE id = ? AND clinic_id = ?', [id, req.clinicId]);
+    const [po] = await q('SELECT id FROM purchase_orders WITH (UPDLOCK) WHERE id = ? AND clinic_id = ? AND is_deleted = 0', [id, req.clinicId]);
     if (!po) throw notFound('Purchase order');
-    const [received] = await q('SELECT TOP 1 si_no FROM stock_ins WHERE po_id = ? AND clinic_id = ?', [id, req.clinicId]);
+    const [received] = await q('SELECT TOP 1 si_no FROM stock_ins WHERE po_id = ? AND clinic_id = ? AND is_deleted = 0', [id, req.clinicId]);
     if (received) throw badRequest(`Stock In ${received.si_no} is made for this order – it can't be deleted`, 'VALIDATION');
-    await q('DELETE FROM purchase_order_items WHERE po_id = ?', [id]);
-    await q('DELETE FROM purchase_orders WHERE id = ?', [id]);
+    await q('UPDATE purchase_orders SET is_deleted = 1, deleted_at = NOW(), deleted_by = ?, updated_at = NOW() WHERE id = ?', [req.user.id, id]);
   });
   res.json({ ok: true });
 });

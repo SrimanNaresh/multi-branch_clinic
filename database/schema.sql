@@ -1335,3 +1335,22 @@ CREATE TABLE dbo.ips_drafts (
   updated_at   DATETIME2(0) NOT NULL DEFAULT DATEADD(MINUTE, 330, SYSUTCDATETIME())
 );
 GO
+
+-- Delete never removes a patient or a document: it marks the row deleted (who / when) and every list,
+-- search, report and stock sum leaves it out. Document deletes still undo their stock effect.
+DECLARE @t NVARCHAR(128);
+DECLARE soft_del CURSOR LOCAL FAST_FORWARD FOR
+  SELECT name FROM (VALUES (N'patients'), (N'purchase_orders'), (N'stock_ins'), (N'purchase_returns'),
+    (N'sales'), (N'sales_returns'), (N'stock_adjustments'), (N'vendor_payments')) v(name);
+OPEN soft_del;
+FETCH NEXT FROM soft_del INTO @t;
+WHILE @@FETCH_STATUS = 0
+BEGIN
+  IF COL_LENGTH(N'dbo.' + @t, N'is_deleted') IS NULL
+    EXEC (N'ALTER TABLE dbo.' + @t + N' ADD is_deleted BIT NOT NULL CONSTRAINT df_' + @t + N'_isdel DEFAULT 0,
+      deleted_at DATETIME2(0) NULL, deleted_by INT NULL;');
+  FETCH NEXT FROM soft_del INTO @t;
+END
+CLOSE soft_del;
+DEALLOCATE soft_del;
+GO

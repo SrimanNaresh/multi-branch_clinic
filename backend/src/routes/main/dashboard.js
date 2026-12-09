@@ -14,8 +14,8 @@ router.get('/summary', requirePermission('dashboard.view'), async (req, res) => 
 
   const clinics = await query(
     `SELECT c.id, c.name, c.code, c.city, c.status,
-       (SELECT COUNT(*) FROM patients p WHERE p.clinic_id = c.id) AS patients_total,
-       (SELECT COUNT(*) FROM patients p WHERE p.clinic_id = c.id AND p.created_at >= ? AND p.created_at < ?) AS patients_new_today,
+       (SELECT COUNT(*) FROM patients p WHERE p.clinic_id = c.id AND p.is_deleted = 0) AS patients_total,
+       (SELECT COUNT(*) FROM patients p WHERE p.clinic_id = c.id AND p.is_deleted = 0 AND p.created_at >= ? AND p.created_at < ?) AS patients_new_today,
        (SELECT COUNT(*) FROM queue_entries q WHERE q.clinic_id = c.id AND q.queue_date = ? AND q.status <> 'cancelled') AS queue_total,
        (SELECT COUNT(*) FROM queue_entries q WHERE q.clinic_id = c.id AND q.queue_date = ? AND q.status = 'waiting') AS queue_waiting,
        (SELECT COUNT(*) FROM queue_entries q WHERE q.clinic_id = c.id AND q.queue_date = ? AND q.status = 'with_doctor') AS queue_with_doctor,

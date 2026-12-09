@@ -20,7 +20,8 @@ const r2 = (n) => Math.round(n * 100) / 100;
 async function stockInLines(clinicId, siId, exceptId = 0) {
   return query(
     `SELECT l.id AS stock_in_item_id, l.item_id, l.item_name, l.batch_no, l.mfg_date, l.exp_date, l.rate, l.qty + l.free_qty AS received,
-            COALESCE((SELECT SUM(r.qty) FROM purchase_return_items r WHERE r.stock_in_item_id = l.id AND r.return_id <> ?), 0) AS returned
+            COALESCE((SELECT SUM(r.qty) FROM purchase_return_items r JOIN purchase_returns rh ON rh.id = r.return_id AND rh.is_deleted = 0
+                       WHERE r.stock_in_item_id = l.id AND r.return_id <> ?), 0) AS returned
        FROM stock_in_items l WHERE l.stock_in_id = ? AND l.clinic_id = ? ORDER BY l.id`,
     [exceptId, siId, clinicId],
   );
@@ -30,7 +31,7 @@ async function stockInLines(clinicId, siId, exceptId = 0) {
 async function clean(body, clinicId, exceptId = 0) {
   const supplierId = toId(body?.supplier_id, 'vendor');
   const siId = toId(body?.stock_in_id, 'Stock In');
-  const [si] = await query('SELECT id, supplier_id FROM stock_ins WHERE id = ? AND clinic_id = ?', [siId, clinicId]);
+  const [si] = await query('SELECT id, supplier_id FROM stock_ins WHERE id = ? AND clinic_id = ? AND is_deleted = 0', [siId, clinicId]);
   if (!si) throw badRequest('Choose a Stock In', 'VALIDATION');
   if (si.supplier_id !== supplierId) throw badRequest('That Stock In is from another vendor', 'VALIDATION');
   const date = body?.return_date || todayISO();
@@ -59,7 +60,9 @@ async function clean(body, clinicId, exceptId = 0) {
 }
 
 /** Saves the lines of a Return: stock goes down by (new − old) quantity per item, never below zero. */
-async function applyLines(q, clinicId, userId, retId, retNo, supplierId, oldLines, lines) {
+// lines = null (delete): only undo the stock of oldLines; the saved lines are kept
+async function applyLines(q, clinicId, userId, retId, retNo, supplierId, oldLines, newLines) {
+  const lines = newLines || [];
   await lockStock(q, clinicId);
   const change = new Map();
   for (const l of oldLines) change.set(l.item_id, (change.get(l.item_id) || 0) + Number(l.qty));
@@ -77,6 +80,7 @@ async function applyLines(q, clinicId, userId, retId, retNo, supplierId, oldLine
       note: !isEdit ? `Return ${retNo} to vendor` : lines.length ? `Return ${retNo} changed` : `Return ${retNo} deleted`, created_by: userId,
     });
   }
+  if (!newLines) return;
   await q('DELETE FROM purchase_return_items WHERE return_id = ? AND clinic_id = ?', [retId, clinicId]);
   for (const l of lines) await insertRow(q, 'purchase_return_items', { clinic_id: clinicId, return_id: retId, ...l });
 }
@@ -85,7 +89,7 @@ async function loadReturn(clinicId, id) {
   const [ret] = await query(
     `SELECT r.*, s.name AS supplier_name, si.si_no FROM purchase_returns r
        JOIN suppliers s ON s.id = r.supplier_id JOIN stock_ins si ON si.id = r.stock_in_id
-      WHERE r.id = ? AND r.clinic_id = ?`, [id, clinicId],
+      WHERE r.id = ? AND r.clinic_id = ? AND r.is_deleted = 0`, [id, clinicId],
   );
   if (!ret) throw notFound('Return');
   ret.lines = await query('SELECT * FROM purchase_return_items WHERE return_id = ? ORDER BY id', [id]);
@@ -95,7 +99,7 @@ async function loadReturn(clinicId, id) {
 // GET /api/returns?q=&page= – newest first, with the item names on each Return
 router.get('/', async (req, res) => {
   const { limit, offset, page } = paging(req.query, { maxLimit: 100 });
-  const where = ['r.clinic_id = ?'];
+  const where = ['r.clinic_id = ?', 'r.is_deleted = 0'];
   const params = [req.clinicId];
   if (req.query.q) {
     where.push(`(r.return_no LIKE ? OR si.si_no LIKE ? OR s.name LIKE ?
@@ -119,7 +123,7 @@ router.get('/', async (req, res) => {
 // GET /api/returns/stock-in/:siId?except= – the Stock In's lines to return from (received, already returned)
 router.get('/stock-in/:siId', async (req, res) => {
   const siId = toId(req.params.siId);
-  const [si] = await query('SELECT id FROM stock_ins WHERE id = ? AND clinic_id = ?', [siId, req.clinicId]);
+  const [si] = await query('SELECT id FROM stock_ins WHERE id = ? AND clinic_id = ? AND is_deleted = 0', [siId, req.clinicId]);
   if (!si) throw notFound('Stock In');
   const except = req.query.except ? toId(req.query.except) : 0;
   res.json({ rows: await stockInLines(req.clinicId, siId, except) });
@@ -146,7 +150,7 @@ router.put('/:id', async (req, res) => {
   const id = toId(req.params.id);
   const { head, lines } = await clean(req.body, req.clinicId, id);
   await tx(async (q) => {
-    const [ret] = await q('SELECT return_no FROM purchase_returns WITH (UPDLOCK) WHERE id = ? AND clinic_id = ?', [id, req.clinicId]);
+    const [ret] = await q('SELECT return_no FROM purchase_returns WITH (UPDLOCK) WHERE id = ? AND clinic_id = ? AND is_deleted = 0', [id, req.clinicId]);
     if (!ret) throw notFound('Return');
     const old = await q('SELECT item_id, qty FROM purchase_return_items WHERE return_id = ?', [id]);
     await q('UPDATE purchase_returns SET supplier_id = ?, stock_in_id = ?, return_date = ?, total_amount = ?, updated_at = NOW() WHERE id = ?',
@@ -156,16 +160,17 @@ router.put('/:id', async (req, res) => {
   res.json(await loadReturn(req.clinicId, id));
 });
 
-// DELETE /api/returns/:id – Admin only; puts the returned quantities back into stock
+// DELETE /api/returns/:id – Admin only; puts the returned quantities back into stock. The Return and its lines
+// stay in the database, marked deleted (who / when), and are left out everywhere.
 router.delete('/:id', async (req, res) => {
   if (!isAdmin(req.user)) throw forbidden('Only an Admin can delete a Return');
   const id = toId(req.params.id);
   await tx(async (q) => {
-    const [ret] = await q('SELECT return_no, supplier_id FROM purchase_returns WITH (UPDLOCK) WHERE id = ? AND clinic_id = ?', [id, req.clinicId]);
+    const [ret] = await q('SELECT return_no, supplier_id FROM purchase_returns WITH (UPDLOCK) WHERE id = ? AND clinic_id = ? AND is_deleted = 0', [id, req.clinicId]);
     if (!ret) throw notFound('Return');
     const old = await q('SELECT item_id, qty FROM purchase_return_items WHERE return_id = ?', [id]);
-    await applyLines(q, req.clinicId, req.user.id, id, ret.return_no, ret.supplier_id, old, []);
-    await q('DELETE FROM purchase_returns WHERE id = ?', [id]);
+    await q('UPDATE purchase_returns SET is_deleted = 1, deleted_at = NOW(), deleted_by = ?, updated_at = NOW() WHERE id = ?', [req.user.id, id]);
+    await applyLines(q, req.clinicId, req.user.id, id, ret.return_no, ret.supplier_id, old, null);
   });
   res.json({ ok: true });
 });

@@ -39,7 +39,7 @@ const SCREENS = {
     ],
   },
   purchase: {
-    label: 'Purchase / Order', from: 'purchase_orders h JOIN suppliers v ON v.id = h.supplier_id', clinic: 'h.clinic_id',
+    label: 'Purchase / Order', from: 'purchase_orders h JOIN suppliers v ON v.id = h.supplier_id', clinic: 'h.is_deleted = 0 AND h.clinic_id',
     date: 'h.po_date', order: 'h.po_date DESC, h.id DESC', filters: ['vendor', 'category', 'manufacturer'],
     columns: [
       ['orderNo', 'Order No', 'h.po_no'], ['orderDate', 'Order Date', 'h.po_date', 'date'], ['vendor', 'Vendor', 'v.name'],
@@ -59,7 +59,7 @@ const SCREENS = {
   },
   stockIn: {
     label: 'Stock In',
-    from: 'stock_ins h JOIN suppliers v ON v.id = h.supplier_id JOIN purchase_orders p ON p.id = h.po_id', clinic: 'h.clinic_id',
+    from: 'stock_ins h JOIN suppliers v ON v.id = h.supplier_id JOIN purchase_orders p ON p.id = h.po_id', clinic: 'h.is_deleted = 0 AND h.clinic_id',
     date: 'h.si_date', order: 'h.si_date DESC, h.id DESC', filters: ['vendor'],
     columns: [
       ['stockInNo', 'Stock In No', 'h.si_no'], ['stockInDate', 'Date', 'h.si_date', 'date'], ['billNo', 'Bill No', 'h.bill_no'],
@@ -77,7 +77,7 @@ const SCREENS = {
   },
   purchaseReturn: {
     label: 'Purchase Return',
-    from: 'purchase_returns h JOIN suppliers v ON v.id = h.supplier_id JOIN stock_ins s ON s.id = h.stock_in_id', clinic: 'h.clinic_id',
+    from: 'purchase_returns h JOIN suppliers v ON v.id = h.supplier_id JOIN stock_ins s ON s.id = h.stock_in_id', clinic: 'h.is_deleted = 0 AND h.clinic_id',
     date: 'h.return_date', order: 'h.return_date DESC, h.id DESC', filters: ['vendor'],
     columns: [
       ['returnNo', 'Return No', 'h.return_no'], ['returnDate', 'Date', 'h.return_date', 'date'], ['vendor', 'Vendor', 'v.name'],
@@ -92,7 +92,7 @@ const SCREENS = {
     },
   },
   sales: {
-    label: 'Sales', from: 'sales h', clinic: 'h.clinic_id', date: 'h.sale_date', order: 'h.sale_date DESC, h.id DESC', filters: [],
+    label: 'Sales', from: 'sales h', clinic: 'h.is_deleted = 0 AND h.clinic_id', date: 'h.sale_date', order: 'h.sale_date DESC, h.id DESC', filters: [],
     columns: [
       ['saleNo', 'Sale No', 'h.sale_no'], ['saleDate', 'Date', 'h.sale_date', 'date'], ['customer', 'Customer', 'h.customer_name'],
       ['mobile', 'Mobile', 'h.mobile'], ['subTotal', 'Sub Total', 'h.sub_total', 'money'], ['billDisc', 'Bill Disc %', 'h.disc_percent', 'percent'],
@@ -108,7 +108,7 @@ const SCREENS = {
     },
   },
   salesReturn: {
-    label: 'Sales Return', from: 'sales_returns h LEFT JOIN sales s ON s.id = h.sale_id', clinic: 'h.clinic_id', date: 'h.return_date',
+    label: 'Sales Return', from: 'sales_returns h LEFT JOIN sales s ON s.id = h.sale_id', clinic: 'h.is_deleted = 0 AND h.clinic_id', date: 'h.return_date',
     order: 'h.return_date DESC, h.id DESC', filters: [],
     columns: [
       ['returnNo', 'Return No', 'h.return_no'], ['returnDate', 'Date', 'h.return_date', 'date'], ['saleNo', 'Sale No', 's.sale_no'],
@@ -123,7 +123,7 @@ const SCREENS = {
     },
   },
   adjustment: {
-    label: 'Stock Adjustment', from: 'stock_adjustments h', clinic: 'h.clinic_id', date: 'h.adj_date', order: 'h.adj_date DESC, h.id DESC', filters: [],
+    label: 'Stock Adjustment', from: 'stock_adjustments h', clinic: 'h.is_deleted = 0 AND h.clinic_id', date: 'h.adj_date', order: 'h.adj_date DESC, h.id DESC', filters: [],
     columns: [
       ['adjNo', 'Adjustment No', 'h.adj_no'], ['adjDate', 'Date', 'h.adj_date', 'date'], ['remarks', 'Remarks', 'h.remarks'],
       ['inTotal', 'In Total', 'h.in_total', 'money'], ['outTotal', 'Out Total', 'h.out_total', 'money'],
@@ -139,7 +139,7 @@ const SCREENS = {
   },
   vendorPayment: {
     label: 'Vendor Payments',
-    from: 'vendor_payments h JOIN suppliers v ON v.id = h.supplier_id JOIN stock_ins s ON s.id = h.stock_in_id', clinic: 'h.clinic_id',
+    from: 'vendor_payments h JOIN suppliers v ON v.id = h.supplier_id JOIN stock_ins s ON s.id = h.stock_in_id', clinic: 'h.is_deleted = 0 AND h.clinic_id',
     date: 'h.pay_date', order: 'h.pay_date DESC, h.id DESC', filters: ['vendor', 'mode'],
     columns: [
       ['paymentNo', 'Payment No', 'h.payment_no'], ['payDate', 'Date', 'h.pay_date', 'date'], ['vendor', 'Vendor', 'v.name'],

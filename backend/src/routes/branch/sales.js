@@ -28,7 +28,7 @@ async function batchesOf(clinicId, itemId, exceptSale = 0) {
     `SELECT l.id AS stock_in_item_id, l.batch_no, l.mfg_date, l.exp_date, l.sel_amount, l.mrp, l.rate AS cost, si.si_no,
             ${batchLeftSql('l')} AS available
        FROM stock_in_items l JOIN stock_ins si ON si.id = l.stock_in_id
-      WHERE l.item_id = ? AND l.clinic_id = ?
+      WHERE l.item_id = ? AND l.clinic_id = ? AND si.is_deleted = 0
       ORDER BY CASE WHEN l.exp_date IS NULL THEN 1 ELSE 0 END, l.exp_date, l.id`,
     [exceptSale, 0, 0, itemId, clinicId],
   );
@@ -109,7 +109,9 @@ async function clean(body, clinicId, exceptSale = 0) {
 }
 
 /** Saves the lines of a sale: stock goes down by (new − old) packs per item, never below zero. */
-async function applyLines(q, clinicId, userId, saleId, saleNo, oldLines, lines) {
+// lines = null (delete): only undo the stock of oldLines; the saved lines are kept
+async function applyLines(q, clinicId, userId, saleId, saleNo, oldLines, newLines) {
+  const lines = newLines || [];
   const change = new Map();
   for (const l of oldLines) change.set(l.item_id, (change.get(l.item_id) || 0) + Number(l.qty));
   for (const l of lines) change.set(l.item_id, (change.get(l.item_id) || 0) - l.qty);
@@ -126,13 +128,14 @@ async function applyLines(q, clinicId, userId, saleId, saleNo, oldLines, lines) 
       note: !isEdit ? `Sale ${saleNo}` : lines.length ? `Sale ${saleNo} changed` : `Sale ${saleNo} deleted`, created_by: userId,
     });
   }
+  if (!newLines) return;
   await q('DELETE FROM sale_items WHERE sale_id = ? AND clinic_id = ?', [saleId, clinicId]);
   for (const l of lines) await insertRow(q, 'sale_items', { clinic_id: clinicId, sale_id: saleId, ...l });
 }
 
 /** The sale with its lines and the clinic's name and contact (for the receipt) */
 async function loadSale(clinicId, id) {
-  const [sale] = await query('SELECT * FROM sales WHERE id = ? AND clinic_id = ?', [id, clinicId]);
+  const [sale] = await query('SELECT * FROM sales WHERE id = ? AND clinic_id = ? AND is_deleted = 0', [id, clinicId]);
   if (!sale) throw notFound('Sale');
   sale.lines = await query('SELECT * FROM sale_items WHERE sale_id = ? ORDER BY id', [id]);
   [sale.clinic] = await query('SELECT name, address, city, phone, email FROM clinics WHERE id = ?', [clinicId]);
@@ -142,7 +145,7 @@ async function loadSale(clinicId, id) {
 // GET /api/sales?q=&page= – newest first, with the item names on each sale
 router.get('/', async (req, res) => {
   const { limit, offset, page } = paging(req.query, { maxLimit: 100 });
-  const where = ['s.clinic_id = ?'];
+  const where = ['s.clinic_id = ?', 's.is_deleted = 0'];
   const params = [req.clinicId];
   if (req.query.q) {
     where.push(`(s.sale_no LIKE ? OR s.customer_name LIKE ? OR s.mobile LIKE ?
@@ -198,9 +201,9 @@ router.put('/:id', async (req, res) => {
   const id = toId(req.params.id);
   await tx(async (q) => {
     await lockStock(q, req.clinicId);
-    const [sale] = await q('SELECT sale_no FROM sales WITH (UPDLOCK) WHERE id = ? AND clinic_id = ?', [id, req.clinicId]);
+    const [sale] = await q('SELECT sale_no FROM sales WITH (UPDLOCK) WHERE id = ? AND clinic_id = ? AND is_deleted = 0', [id, req.clinicId]);
     if (!sale) throw notFound('Sale');
-    const [ret] = await q('SELECT TOP 1 return_no FROM sales_returns WHERE sale_id = ? AND clinic_id = ?', [id, req.clinicId]);
+    const [ret] = await q('SELECT TOP 1 return_no FROM sales_returns WHERE sale_id = ? AND clinic_id = ? AND is_deleted = 0', [id, req.clinicId]);
     if (ret) throw badRequest(`Sales Return ${ret.return_no} is made from this sale – it can no longer be changed`, 'VALIDATION');
     const { head, lines } = await clean(req.body, req.clinicId, id);
     const old = await q('SELECT item_id, qty FROM sale_items WHERE sale_id = ?', [id]);
@@ -214,19 +217,20 @@ router.put('/:id', async (req, res) => {
   res.json(await loadSale(req.clinicId, id));
 });
 
-// DELETE /api/sales/:id – Admin only, and not once a Sales Return is made from it; puts its packs back into stock
+// DELETE /api/sales/:id – Admin only, and not once a Sales Return is made from it; puts its packs back into stock.
+// The sale and its lines stay in the database, marked deleted (who / when), and are left out everywhere.
 router.delete('/:id', async (req, res) => {
   if (!isAdmin(req.user)) throw forbidden('Only an Admin can delete a sale');
   const id = toId(req.params.id);
   await tx(async (q) => {
     await lockStock(q, req.clinicId);
-    const [sale] = await q('SELECT sale_no FROM sales WITH (UPDLOCK) WHERE id = ? AND clinic_id = ?', [id, req.clinicId]);
+    const [sale] = await q('SELECT sale_no FROM sales WITH (UPDLOCK) WHERE id = ? AND clinic_id = ? AND is_deleted = 0', [id, req.clinicId]);
     if (!sale) throw notFound('Sale');
-    const [ret] = await q('SELECT TOP 1 return_no FROM sales_returns WHERE sale_id = ? AND clinic_id = ?', [id, req.clinicId]);
+    const [ret] = await q('SELECT TOP 1 return_no FROM sales_returns WHERE sale_id = ? AND clinic_id = ? AND is_deleted = 0', [id, req.clinicId]);
     if (ret) throw badRequest(`Sales Return ${ret.return_no} is made from this sale – it can't be deleted`, 'VALIDATION');
     const old = await q('SELECT item_id, qty FROM sale_items WHERE sale_id = ?', [id]);
-    await applyLines(q, req.clinicId, req.user.id, id, sale.sale_no, old, []);
-    await q('DELETE FROM sales WHERE id = ?', [id]);
+    await q('UPDATE sales SET is_deleted = 1, deleted_at = NOW(), deleted_by = ?, updated_at = NOW() WHERE id = ?', [req.user.id, id]);
+    await applyLines(q, req.clinicId, req.user.id, id, sale.sale_no, old, null);
   });
   res.json({ ok: true });
 });

@@ -107,7 +107,7 @@ router.get('/search', requirePermission('queue.confirm'), async (req, res) => {
        OUTER APPLY (SELECT TOP 1 x.id, x.token_no, x.status FROM queue_entries x
                      WHERE x.patient_id = p.id AND x.clinic_id = p.clinic_id AND x.queue_date = ? AND x.status <> 'cancelled'
                      ORDER BY x.id DESC) qe
-      WHERE p.clinic_id = ? AND p.status = 'active'
+      WHERE p.clinic_id = ? AND p.status = 'active' AND p.is_deleted = 0
         AND (p.name LIKE ? OR p.mobile LIKE ? OR p.patient_code LIKE ?)
       ORDER BY p.name`,
     [today, req.clinicId, like(q), like(q), like(q)],
@@ -156,7 +156,7 @@ router.post('/', requirePermission('queue.confirm'), async (req, res) => {
   const today = todayISO();
 
   const id = await tx(async (q) => {
-    const [patient] = await q("SELECT id FROM patients WITH (UPDLOCK, ROWLOCK) WHERE id = ? AND clinic_id = ? AND status = 'active'", [patientId, req.clinicId]);
+    const [patient] = await q("SELECT id FROM patients WITH (UPDLOCK, ROWLOCK) WHERE id = ? AND clinic_id = ? AND status = 'active' AND is_deleted = 0", [patientId, req.clinicId]);
     if (!patient) throw notFound('Patient');
     if (doctorId) {
       const [doc] = await q("SELECT id FROM employees WHERE id = ? AND clinic_id = ? AND role = 'doctor' AND status = 'active'", [doctorId, req.clinicId]);
