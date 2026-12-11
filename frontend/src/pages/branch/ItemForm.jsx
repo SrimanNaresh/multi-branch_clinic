@@ -6,6 +6,7 @@ import { navigate } from '../../lib/router.jsx';
 import { Button, Card, ErrorBox, Input, Loading, Select, useAsync, useForm, useToast } from '../../components/ui.jsx';
 import Icon from '../../components/Icon.jsx';
 import ItemImportButtons from '../../components/ItemImport.jsx';
+import ItemScanButton from '../../components/ItemScan.jsx';
 import RxListPicker from '../../components/RxListPicker.jsx';
 
 // Only these fields are on the screen; anything else on an existing item (category, supplier,
@@ -93,6 +94,7 @@ export default function ItemForm({ params }) {
               </p>
             </div>
             <div className="compact-head-actions">
+              {!id && <ItemScanButton />}
               {!id && <ItemImportButtons />}
               <Button type="button" variant="ghost" size="sm" onClick={() => navigate('/items')}><Icon name="list" size={15} /> {t('items.viewList')}</Button>
             </div>

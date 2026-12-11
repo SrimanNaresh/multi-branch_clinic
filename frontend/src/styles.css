@@ -123,6 +123,14 @@ input.invalid { border-color: var(--danger); }
 .compact-head-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .import-preview { max-height: 50vh; overflow: auto; margin: 0 0 10px; padding: 0; }
 .import-preview tr.row-error td { background: var(--danger-50); }
+/* Item → Scan: the lines read from a bill, editable before they are added */
+.item-scan-mfr { max-width: 360px; margin: 0 0 12px; }
+.item-scan-list .table td { padding: 4px 6px; vertical-align: middle; }
+.item-scan-list .table td input:not([type=checkbox]) { width: 100%; min-width: 70px; height: 30px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; background: var(--surface); }
+.item-scan-list .table td input.scan-item-name { min-width: 260px; }
+.item-scan-list .item-scan-no { width: 48px; text-align: center; }
+.item-scan-list .table td select.scan-item-manufacturer { width: 100%; min-width: 140px; height: 30px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; background: var(--surface); }
+.item-scan-list tr.item-scan-off td { opacity: .6; }
 .compact-head-icon { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--brand-50); color: var(--brand); flex-shrink: 0; }
 /* Pharmacy → Item on wide screens: Name, Unit (two columns each), HSN, Pack, Quantity, MRP, CGST,
    SGST, Rack, Box all on one row; Generic Name, Manufacturer, Category, Potency, Schedule, Status
