@@ -131,6 +131,15 @@ input.invalid { border-color: var(--danger); }
 .item-scan-list .item-scan-no { width: 48px; text-align: center; }
 .item-scan-list .table td select.scan-item-manufacturer { width: 100%; min-width: 140px; height: 30px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit; background: var(--surface); }
 .item-scan-list tr.item-scan-off td { opacity: .6; }
+.modal:has(.item-scan-list) { width: min(1180px, 100%); }
+.item-scan-list .item-scan-name { display: flex; align-items: center; gap: 6px; }
+.item-scan-list .item-scan-name input { flex: 1; }
+.item-scan-split { margin: 6px 0; }
+.item-scan-split > div { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 4px; }
+.item-scan-split button { min-width: 24px; height: 30px; padding: 0 4px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); font: inherit; cursor: pointer; }
+.item-scan-split button:hover:not(:disabled) { border-left: 3px solid var(--warning); background: var(--warning-50); }
+.item-scan-split button:disabled { opacity: .45; cursor: default; }
+.item-scan-list tr.item-scan-check td, .item-scan-list tr.item-scan-check td input.scan-item-name { background: var(--warning-50, #fff7dc); }
 .compact-head-icon { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--brand-50); color: var(--brand); flex-shrink: 0; }
 /* Pharmacy → Item on wide screens: Name, Unit (two columns each), HSN, Pack, Quantity, MRP, CGST,
    SGST, Rack, Box all on one row; Generic Name, Manufacturer, Category, Potency, Schedule, Status

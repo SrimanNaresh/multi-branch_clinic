@@ -1,7 +1,8 @@
 // Pharmacy → Item → Scan: read the item names of a supplier's bill and add them to the Item list.
 // One step: pick the Manufacturer, upload a photo / PDF (or take a photo) – every page is turned upright and
 // read whole (OCR in the browser, the same reader as Three in One → Scan Bill), and the Item Name column is
-// taken from it. No Select table / Match columns.
+// taken from it. No Select table / Match columns. A company's printed product list (S.No + Name, often two tables
+// side by side; no Qty / Batch / MRP) is read too – see lib/billList.js; names it wasn't sure of are marked to check.
 // First the Manufacturer is picked from the clinic's Manufacturer list (dbo.manufacturer_master, or + New) –
 // every item added from this bill gets it.
 // Only the item description (name) is taken. The names read come up in a list of just S.No · Manufacturer ·
@@ -21,12 +22,13 @@ import RxListPicker from './RxListPicker.jsx';
 let seq = 0;
 
 /** One bill line → a list row; `exists` = an item with this name is in the list already */
-function rowOf(name, manufacturer, index) {
+function rowOf(name, manufacturer, index, sure = true) {
   return {
     key: `s${++seq}`,
     name: String(name || '').trim().slice(0, 200),
     manufacturer,
     exists: !!matchName(name, index).exact,
+    check: !sure,      // faint print: compare with the paper
     error: '',
   };
 }
@@ -43,6 +45,19 @@ function namesOf({ text, layout }) {
   return (rows?.length ? rows : extractItems(text, layout, { column: false })).map((f) => f.name);
 }
 
+/** The item names on one upright page: a printed product list's, else a bill's → [{ name, sure }] */
+async function readNames(ocr, page, percent) {
+  const list = await ocr.readList(page);
+  if (list.length) return list;
+  // a bill: read without its table lines; if hardly anything came of that, as it is
+  let names = namesOf(await ocr.read(page, null, percent, true));
+  if (names.length < 3) {
+    const plain = namesOf(await ocr.read(page, null, percent));
+    if (plain.length > names.length) names = plain;
+  }
+  return names.map((name) => ({ name, sure: true }));
+}
+
 export default function ItemScanButton() {
   const { t } = useT();
   const toast = useToast();
@@ -50,6 +65,7 @@ export default function ItemScanButton() {
   const [rows, setRows] = useState(null);
   const [saving, setSaving] = useState(false);
   const [manufacturer, setManufacturer] = useState('');
+  const [splitting, setSplitting] = useState(null);  // key of the line whose name is being split
   const [skipped, setSkipped] = useState(0);       // names left out because they are items already
   const [mfrList, setMfrList] = useState({ rows: [], added: [] });   // the clinic's Manufacturer list
 
@@ -96,19 +112,19 @@ export default function ItemScanButton() {
         const of = pages.length > 1 ? ` (${t('scan.pageOf', { n: i + 1, of: pages.length })})` : '';
         setBusy({ stage: t('scan.turningAll') + of, percent: null });
         deg = await ocr.uprightAngle(page, deg);
-        setBusy({ stage: t('scan.readingWhole') + of, percent: 0 });
-        const read = await ocr.read(rotateCanvas(page, deg), null, (percent) => setBusy((b) => (b ? { ...b, percent } : b)));
-        names.push(...namesOf(read));
+        setBusy({ stage: t('scan.readingWhole') + of, percent: null });
+        names.push(...await readNames(ocr, rotateCanvas(page, deg), (percent) => setBusy((b) => (b ? { ...b, percent } : b))));
       }
       let index = [];
       try { index = buildIndex((await api('/ips/items')).rows); } catch { /* no repeat check then: every line ticked */ }
       const seen = new Set();
-      const read = names.map((name) => rowOf(name, manufacturer.trim(), index))
+      const read = names.map((n) => rowOf(n.name, manufacturer.trim(), index, n.sure))
         .filter((r) => { const k = compact(r.name); if (!k || seen.has(k)) return false; seen.add(k); return true; });
       if (!read.length) { setScanError(t('itemScan.none')); return; }
       const found = read.filter((r) => !r.exists);
       if (!found.length) { setScanError(t('itemScan.allExist', { n: read.length })); return; }
       setSkipped(read.length - found.length);
+      setSplitting(null);
       setRows(found);
       setScanning(false);
     } catch (err) {
@@ -118,7 +134,17 @@ export default function ItemScanButton() {
     }
   }
 
-  const set = (key, field, value) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, [field]: value, error: '' } : r)));
+  const set = (key, field, value) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, [field]: value, error: '', check: field === 'name' ? false : r.check } : r)));
+  /** Split a line's name before its i-th character: the rest becomes a new line under it */
+  const splitAt = (key, i) => {
+    setRows((rs) => rs.flatMap((r) => {
+      if (r.key !== key) return [r];
+      const [a, b] = [r.name.slice(0, i).trim(), r.name.slice(i).trim()];
+      return a && b ? [{ ...r, name: a, error: '' }, { ...r, key: `s${++seq}`, name: b, error: '' }] : [r];
+    }));
+    setSplitting(null);
+  };
+  const toCheck = rows?.filter((r) => r.check && r.name.trim()).length || 0;
   const picked = rows?.filter((r) => r.name.trim()) || [];    // a cleared description leaves the line out
 
   async function save() {
@@ -196,6 +222,7 @@ export default function ItemScanButton() {
             </>
           )}>
           <p className="muted">{t('itemScan.lead')}{skipped > 0 && ` ${t('itemScan.skipped', { n: skipped })}`}</p>
+          {toCheck > 0 && <p className="scan-warn">{t('itemScan.check', { n: toCheck })}</p>}
           <div className="table-wrap import-preview item-scan-list">
             <table className="table">
               <thead>
@@ -203,7 +230,7 @@ export default function ItemScanButton() {
               </thead>
               <tbody>
                 {rows.map((r, i) => (
-                  <tr key={r.key} className={`${r.error ? 'row-error' : ''} ${r.name.trim() ? '' : 'item-scan-off'}`}>
+                  <tr key={r.key} className={`${r.error ? 'row-error' : ''} ${r.check ? 'item-scan-check' : ''} ${r.name.trim() ? '' : 'item-scan-off'}`}>
                     <td className="item-scan-no" data-label={t('itemScan.sno')}>{i + 1}</td>
                     <td data-label={t('items.manufacturer')}>
                       <select className="scan-item-manufacturer" value={r.manufacturer} disabled={saving}
@@ -212,7 +239,22 @@ export default function ItemScanButton() {
                       </select>
                     </td>
                     <td data-label={t('itemScan.description')}>
-                      {cell(r, 'name', { maxLength: 200 })}
+                      <div className="item-scan-name">
+                        {cell(r, 'name', { maxLength: 200 })}
+                        <Button type="button" variant="ghost" size="sm" disabled={saving || r.name.trim().length < 2} aria-expanded={splitting === r.key}
+                          title={t('itemScan.splitHint')} onClick={() => setSplitting((k) => (k === r.key ? null : r.key))}>{t('itemScan.split')}</Button>
+                      </div>
+                      {splitting === r.key && (
+                        <div className="item-scan-split">
+                          <small className="muted">{t('itemScan.splitHint')}</small>
+                          <div>
+                            {[...r.name].map((ch, at) => (
+                              <button key={at} type="button" disabled={saving || !r.name.slice(0, at).trim() || !r.name.slice(at).trim() || ch === ' '}
+                                onClick={() => splitAt(r.key, at)}>{ch}</button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                       {r.error && <small className="field-error">{r.error}</small>}
                     </td>
                   </tr>
